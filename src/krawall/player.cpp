@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: MIT
 
+// The GBA's output of Krawall's mixer: the players of a module, the worker's frame, the records, the output table and
+// the meters.
+
 #include "agblib/krawall/player.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <string>
+#include <cstdlib>
+#include <iterator>
+#include <vector>
 
-#include "agblib/agb/gba.h"
+#include "ntdlib/krawall/mixer.h"
+
 #include "agblib/agb/rom.h"
-#include "agblib/agb/warnings.h"
-#include "agblib/krawall/build.h"
 #include "agblib/krawall/driver.h"
-#include "player_shared.h"
 
 namespace agblib::krawall
 {
-
-using agblib::agb::Hex;
-using agblib::agb::WarnOnce;
 
 namespace
 {
@@ -27,148 +27,40 @@ namespace
 // The bytes are the same in every build from 1.4 to 2005-04-21.
 constexpr uint8_t kPlayExtStart[] = {0xF0, 0x47, 0x2D, 0xE9, 0x02, 0x50, 0xA0, 0xE1, 0xFF, 0x40, 0x05, 0xE2, 0x2C};
 
-// The slowest tempo the sound timer takes: 16 times 24 ticks a minute.
-constexpr int kMinTimerBpm = 16 * 24;
-
-// The samples that the timer's step divides: 15 seconds of the mix.
-constexpr int32_t kTimerSamples = 15 * 16384;
+// The records of a mixer channel: from build 1.4 on, and before it. The builds before 1.4 have no ramp. The play's
+// choice of interpolation, the sound effects' flag and the mixing routine follow the sides.
+constexpr ntdlib::krawall::MixRecordLayout kMixRecord = {};
+constexpr ntdlib::krawall::MixRecordLayout kOldMixRecord = {
+    .size = 0x28, .mix = 0x23, .hq_sample = 0x21, .sfx = 0x22, .loop_from = 0x24};
 
 } // namespace
 
-int PlayMode(const ModuleSong& song)
+Player::Player(const Rom& rom, const DriverInfo& info, uint32_t module, int mode, int song)
+    : MixerPlayer(rom.View(), info, MixChannelsOf(info.build))
 {
-    if (song.mode >= 0)
-    {
-        return song.mode;
-    }
-    if (song.jingle)
-    {
-        return kModeJingle;
-    }
-
-    return song.song >= 0 ? kModeLoop | kModeSong : kModeLoop;
-}
-
-uint32_t AmigaPeriod(const Rom& rom, const DriverInfo& info, uint32_t note, int fine_tune)
-{
-    const uint32_t factor = rom.U16(info.fine_tunes + 2 * uint32_t(32 + (fine_tune >> 2)));
-    return (rom.U16(info.periods + 2 * note) * factor) >> 15;
-}
-
-int LinearPeriod(uint32_t note, int fine_tune)
-{
-    return (fine_tune >> 1) + int(note << 6) + 0x600;
-}
-
-Player::Player(const Rom& rom, const DriverInfo& info, uint32_t module, int mode, int song) : rom_(rom), info_(info)
-{
-    owners_.fill(-1);
-    if (!ReadModule(rom, info.build, module, module_))
-    {
-        Warn("the module at " + Hex(module) + " can't be read");
-        return;
-    }
-
-    if (module_.channels > kPlayerChannels)
-    {
-        Warn("the module has " + std::to_string(module_.channels) + " channels, more than the player's " +
-             std::to_string(kPlayerChannels));
-        return;
-    }
-
-    // The mixer as the game's call to kramQualityMode() leaves it. Up to 2003/09/01, flag 16 turns the ramp at a stop
-    // on. From 2004/09/17 on, the ramp is on, and flag 32 turns it off.
-    if (Since2004())
-    {
-        hq_ramp_ = (info.quality & 0x20) ? uint8_t(0) : uint8_t(1);
-    }
-    else
-    {
-        hq_ramp_ = (info.quality & 0x10) ? uint8_t(1) : uint8_t(0);
-    }
-
-    hq_mode_ = (info.quality & 0xF) > 2 ? uint8_t(0) : uint8_t(info.quality & 0xF);
-    if (info.build < Build::kV1_4)
-    {
-        // The builds before 1.4 have no ramping, and take the whole argument as the mode.
-        hq_ramp_ = 0;
-        hq_mode_ = info.quality > 2 ? uint8_t(0) : info.quality;
-    }
-
-    // The music volume, from 0 in a game that fades the music in.
-    music_volume_ = info.music_fade_in ? 0 : int32_t(info.music_volume);
-
-    // krapPlay(), with the player stopped: a jingle then plays as a module of its own. The first tick plays the first
-    // row, at the module's volume and tempo.
-    if (mode & kModeJingle)
-    {
-        mode &= ~kModeJingle;
-    }
-
-    mode_ = uint32_t(mode);
-    speed_ = tick_ = module_.speed;
-    volume_ = 64;
-    volume_slide_ = 0;
-    SetGlobalVolume();
-    tempo_ = module_.tempo;
-    SetTimerBpm(tempo_ * 24);
-
-    // The song's first order, and the order that the module goes back to after its last.
-    if (song > 63)
-    {
-        song = 0;
-    }
-
-    order_ = module_.song_starts[size_t(song)];
-    song_start_ = order_;
-    if (!(mode_ & kModeSong))
-    {
-        song_start_ = module_.restart;
-    }
-
-    row_ = 0;
-    FindRow();
-
-    goto_row_ = goto_order_ = -1;
-    loop_row_ = loop_count_ = loop_active_ = 0;
-    instrument_based_ = module_.instruments ? uint8_t(1) : uint8_t(0);
-    fast_slides_ = module_.fast_slides ? uint8_t(1) : uint8_t(0);
-    vibrato_offset_ = instrument_based_ ? uint8_t(32) : uint8_t(0);
-
-    for (int i = 0; i < module_.channels; i++)
-    {
-        Channel& c = channels_[size_t(i)];
-        c.vibrato_pos = vibrato_offset_;
-        c.vibrato_reset = 1;
-        c.vibrato_wave = info.sine;
-        c.tremolo_reset = 1;
-        c.tremolo_wave = info.sine;
-        c.panbrello_reset = 0;
-        c.panbrello_wave = info.sine;
-        c.panning = module_.channel_pan[size_t(i)];
-        c.envelope_volume = 64;
-        c.envelope_pan = 0;
-        c.channel_volume = 64;
-    }
-
-    status_ = 2;
-    SetTimer(true);
-    valid_ = true;
+    Start(module, mode, song);
 }
 
 Player::Player(const Rom& rom, const DriverInfo& info, const ModuleSong& song)
-    : Player(rom, info, song.module, PlayMode(song), std::max(song.song, 0))
+    : MixerPlayer(rom.View(), info, MixChannelsOf(info.build))
 {
-    if (valid_ && song.music_volume >= 0)
-    {
-        music_volume_ = song.music_volume;
-        SetGlobalVolume();
-    }
+    Start(song);
 }
 
-void Player::Warn(const std::string& text)
+uint32_t Player::RampMaster(uint8_t sfx) const
 {
-    WarnOnce(warnings_, text);
+    // The quality and the ramp follow the two master volumes, then the code of kramPlayExt().
+    if (sfx == 2)
+    {
+        return hq_mode_;
+    }
+
+    if (sfx == 3)
+    {
+        return hq_ramp_;
+    }
+
+    return size_t(sfx - 4) < std::size(kPlayExtStart) ? kPlayExtStart[sfx - 4] : 0;
 }
 
 double Player::OutputScale() const
@@ -185,272 +77,9 @@ double Player::OutputScale() const
     return double(info_.master_volume & 0xFF) / double(1u << (3 + shift));
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The mixer
-
-uint32_t Player::Play(uint32_t sample, int sample_index, int sfx, uint32_t handle, uint32_t freq, uint32_t volume,
-                      int32_t pan)
+std::vector<uint8_t> Player::MixRecord(const MixChannel& m) const
 {
-    // With ramping, the channel's note ramps down first, if it's still the channel's.
-    MixChannel* m = &mixer_[handle & 0x1F];
-    if (hq_ramp_ && m->handle == handle)
-    {
-        Stop(handle);
-    }
-
-    // A channel whose play is another's is left alone, and the play takes the first free channel instead.
-    uint32_t channel = handle & 0xFF;
-    if (!Plays(*m, handle))
-    {
-        channel = 0;
-        while (channel < uint32_t(MixChannels()) && mixer_[channel].status != 0)
-        {
-            channel++;
-        }
-        if (channel >= uint32_t(MixChannels()))
-        {
-            return 0;
-        }
-
-        m = &mixer_[channel];
-    }
-
-    // The modified build's kramPlayExt() turns interpolation off. Its note on then sets it from the instrument.
-    const bool modified = info_.build == Build::kModified;
-    plays_++;
-    m->sfx = uint8_t(sfx & 1);
-    if (modified)
-    {
-        m->hq = 0;
-    }
-    else
-    {
-        m->hq = hq_mode_ == 2 ? uint8_t(8) : uint8_t((m->hq_sample & hq_mode_) << 3);
-    }
-
-    m->handle = channel | (plays_ << 8);
-    SetPanning(*m, pan);
-    m->volume = uint8_t(volume);
-    m->inc = int32_t(freq << 2);
-    SetSides(*m);
-    m->hq_sample = modified ? uint8_t(0) : rom_.U8(sample + kSampleInterpolate);
-    m->pos = m->start = sample + kSamplePoints;
-    m->loop_length = rom_.U32(sample + kSampleLoopLength);
-    m->end = SampleEnd(rom_, info_.build, sample);
-    m->loop = rom_.U8(sample + kSampleLoop);
-    m->status = 1;
-    m->loop_from = m->end - m->loop_length;
-    m->frac = 0;
-    m->moves++;
-    m->sample = sample;
-    m->sample_index = sample_index;
-
-    return m->handle;
-}
-
-bool Player::Plays(const MixChannel& m, uint32_t handle) const
-{
-    return (handle & 0xFF) < uint32_t(MixChannels()) && m.handle == handle;
-}
-
-bool Player::Stop(uint32_t handle)
-{
-    MixChannel& m = mixer_[handle & 0x1F];
-    if (!Plays(m, handle))
-    {
-        return false;
-    }
-
-    // Without ramping a stop is at once. With it, a channel that still plays loud enough ramps down from its point.
-    if (!hq_ramp_ || m.status != 1 || m.volume <= 5)
-    {
-        m.status = 0;
-        return true;
-    }
-
-    const uint8_t point = rom_.U8(m.pos);
-    m.sfx = 16;
-    m.loop_from = uint32_t(uint16_t(point << 4)) | (uint32_t(uint16_t(0x80 - point)) << 16);
-    m.mix = 7;
-    m.inc = 0;
-    m.hq = 0;
-    m.handle = 0;
-    m.pos = m.start;
-
-    return true;
-}
-
-bool Player::SetFreq(uint32_t handle, uint32_t freq)
-{
-    MixChannel& m = mixer_[handle & 0x1F];
-    if (!Plays(m, handle))
-    {
-        return false;
-    }
-
-    m.inc = m.inc >= 0 ? int32_t(freq << 2) : int32_t(0u - (freq << 2));
-
-    return true;
-}
-
-bool Player::SetVol(uint32_t handle, uint32_t volume)
-{
-    MixChannel& m = mixer_[handle & 0x1F];
-    if (!Plays(m, handle))
-    {
-        return false;
-    }
-
-    m.volume = uint8_t(volume);
-    SetSides(m);
-
-    return true;
-}
-
-bool Player::SetPan(uint32_t handle, int32_t pan)
-{
-    MixChannel& m = mixer_[handle & 0x1F];
-    if (!Plays(m, handle))
-    {
-        return false;
-    }
-
-    SetPanning(m, pan);
-    SetSides(m);
-
-    return true;
-}
-
-bool Player::SetPos(uint32_t handle, uint32_t pos)
-{
-    MixChannel& m = mixer_[handle & 0x1F];
-    if (!Plays(m, handle))
-    {
-        return false;
-    }
-
-    if (m.start + pos < m.end)
-    {
-        m.pos = m.start + pos;
-        m.frac = 0;
-        m.moves++;
-    }
-
-    return true;
-}
-
-void Player::SetSides(MixChannel& m) const
-{
-    // A ramping channel keeps its count of samples to ramp (4 to 16) where the mixer keeps the choice of master volume.
-    // The two master volumes are followed by the quality and the ramp, then by the code of kramPlayExt(). The mixer
-    // reads the master volume of such a channel from those bytes.
-    uint32_t master = 0;
-    if (m.sfx < master_.size())
-    {
-        master = master_[m.sfx];
-    }
-    else if (m.sfx == 2)
-    {
-        master = hq_mode_;
-    }
-    else if (m.sfx == 3)
-    {
-        master = hq_ramp_;
-    }
-    else if (size_t(m.sfx - 4) < std::size(kPlayExtStart))
-    {
-        master = kPlayExtStart[m.sfx - 4];
-    }
-
-    const uint32_t level = master * m.volume;
-    m.left = uint8_t((level * uint32_t(64 - m.pan)) >> 13);
-    m.right = uint8_t((level * uint32_t(64 + m.pan)) >> 13);
-}
-
-void Player::SetPanning(MixChannel& m, int32_t pan) const
-{
-    // In mono, every channel mixes to the left buffer alone, at the level of a pan to the left. From 2005-04-21 on, and
-    // in the unsigned and modified builds, it mixes at the level of the centre. A channel in the centre then has a
-    // mixing routine of its own.
-    const bool centre = info_.build >= Build::k2005_04_21;
-    if (!info_.stereo)
-    {
-        m.mix = 1;
-        m.pan = centre ? int8_t(0) : int8_t(-64);
-        return;
-    }
-
-    if (pan == 0)
-    {
-        m.mix = centre ? uint8_t(4) : uint8_t(0);
-    }
-    else
-    {
-        m.mix = uint8_t(pan > 0 ? (pan >> 6) + 2 : (-pan) >> 6);
-    }
-
-    m.pan = int8_t(pan);
-}
-
-void Player::ResetChannels()
-{
-    // Up to 2003/09/01, every channel that plays takes the new master volume. From 2004/09/17 on, only the music's
-    // channels do, and from 2004/11/14 on, they set their mixing routines again too.
-    for (MixChannel& m : mixer_)
-    {
-        if (m.status == 0 || (Since2004() && m.sfx != 0))
-        {
-            continue;
-        }
-
-        if (info_.build >= Build::k2004_11_14)
-        {
-            SetPanning(m, m.pan);
-        }
-
-        SetSides(m);
-    }
-}
-
-void Player::SetMusicVolume(int32_t volume)
-{
-    master_[0] = uint32_t(volume) > 255 ? uint8_t(255) : uint8_t(volume);
-    ResetChannels();
-}
-
-void Player::SetTimerBpm(int bpm)
-{
-    bpm = std::max(bpm, kMinTimerBpm);
-    timer_speed_ = timer_count_ = timer_backup_ = uint16_t((kTimerSamples / bpm) << 2);
-}
-
-void Player::SetTimer(bool on)
-{
-    timer_on_ = on;
-
-    // The builds before 1.4 keep the timer's count as it is.
-    if (info_.build < Build::kV1_4)
-    {
-        return;
-    }
-
-    if (on)
-    {
-        timer_count_ = timer_backup_;
-    }
-    else
-    {
-        timer_backup_ = timer_count_;
-    }
-}
-
-void Player::FadeIn()
-{
-    if (info_.music_fade_in && status_ != 0)
-    {
-        music_volume_ = std::min(music_volume_ + int32_t(info_.music_fade_in), int32_t(info_.music_volume));
-        SetGlobalVolume();
-    }
+    return MixRecordOf(m, info_.build < Build::kV1_4 ? kOldMixRecord : kMixRecord);
 }
 
 void Player::SkipFrame()
@@ -474,157 +103,84 @@ void Player::Frame()
     enhanced_[0].clear();
     enhanced_[1].clear();
     peaks_ = {};
-    FadeIn();
+    MixerPlayer::Frame();
+}
 
-    if (info_.build < Build::kV1_4)
+void Player::MixOutput(bool on)
+{
+    // kramSetMasterVol() builds the output table: entry i of 0 to 0x3FF is i times the master volume's level, shifted
+    // down 7 bits, up to 127. Entry -i of -1 to -0x400 is the same down to -128. The mixer shifts its sums down by the
+    // master volume's shift before the table, or by 5 for a shift of 0. The builds before 1.4 take the whole master
+    // volume as the level, and always shift by 5. They store entry -0x400 through an address with the top 4 bits set.
+    // The GBA ignores those bits.
+    mix_output_ = on;
+    const bool old = info_.build < Build::kV1_4;
+    const uint32_t level = old ? info_.master_volume : info_.master_volume & 0xFF;
+    shift_ = (info_.master_volume >> 16) && !old ? int(info_.master_volume >> 16) : 5;
+    for (uint32_t i = 0; i <= 0x400; i++)
     {
-        OldFrame();
-        return;
+        const int32_t entry = int32_t(i * level) >> 7;
+        if (i < 0x400)
+        {
+            table_[0x400 + i] = int8_t(std::min(entry, 127));
+        }
+
+        if (i > 0)
+        {
+            table_[0x400 - i] = int8_t(-std::min(entry, 128));
+        }
     }
 
-    // The worker mixes up to each tick that falls in the frame, runs it, and mixes the rest.
-    uint32_t amount = uint32_t(info_.frame_samples);
-    while (amount)
+    output_[0].clear();
+    output_[1].clear();
+}
+
+void Player::Convert(uint32_t amount)
+{
+    // Each half of a sum, less the side's volumes times the middle of 128 shifted down 3 bits, is shifted down and
+    // goes through the output table. The builds before 1.4 take the halves as signed. Past the table's ends, the
+    // game's mixer reads the bytes around it. The model takes the entry at the end instead.
+    const bool old = info_.build < Build::kV1_4;
+    for (int side = 0; side < 2; side++)
     {
-        if (timer_count_ > amount || !timer_on_)
+        const int32_t middle = int32_t((volume_sums_[size_t(side)] << 7) >> 3);
+        for (uint32_t i = 0; i < amount; i++)
         {
-            Mix(amount);
-            timer_count_ = uint16_t(timer_count_ - amount);
-            break;
+            const uint32_t word = sums_[(i & ~3u) + 2 * uint32_t(side) + ((i >> 1) & 1)];
+            const uint32_t bits = (i & 1) ? word >> 16 : word & 0xFFFF;
+            const int32_t half = old ? int32_t(int16_t(bits)) : int32_t(bits);
+            const int32_t index = std::clamp((half - middle) >> shift_, -0x400, 0x3FF);
+            output_[size_t(side)].push_back(table_[size_t(index + 0x400)]);
         }
-
-        const uint32_t count = timer_count_;
-        Mix(count);
-        amount -= count;
-        Timer();
-        if (on_tick_)
-        {
-            on_tick_(elapsed_);
-        }
-
-        timer_count_ = timer_speed_;
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The player
-
-void Player::Timer()
+void Player::MeterChannels(bool on)
 {
-    // An audition runs the instrument's effects alone.
-    ticks_++;
-    if (audition_)
-    {
-        if (instrument_based_)
-        {
-            RunEnvelopes();
-        }
-
-        return;
-    }
-
-    tick_++;
-    if (tick_ >= speed_)
-    {
-        tick_ = 0;
-        PlayRow();
-    }
-    else
-    {
-        PlayTickBetweenRows();
-    }
-
-    if (instrument_based_)
-    {
-        RunEnvelopes();
-    }
+    metered_ = on;
+    peaks_ = {};
 }
 
-void Player::FindRow()
+void Player::Meter(const MixChannel& m, int side, uint32_t volume, int32_t low, int32_t high)
 {
-    // The order's pattern, from the module's table of patterns.
-    pattern_ = rom_.U32(module_.address + ModulePatterns(info_.build) + 4 * uint32_t(module_.orders[order_]));
-    data_ = PatternData(info_.build, pattern_);
-    if (!rom_.Contains(pattern_, data_ - pattern_))
-    {
-        Warn("order " + std::to_string(order_) + " names a pattern outside the ROM, so the module stops there");
-        StopModule();
-        return;
-    }
-
-    if (row_ == 0)
+    // A point adds its product with the volume, shifted down 3 bits, and the mixer takes off the middle's. The output
+    // shifts the rest down and scales it by the level over 128. A FIFO's point counts 256 times on the 16-bit scale.
+    const int owner = OwnerOf(m);
+    if (owner < 0)
     {
         return;
     }
 
-    // The index gives every 4th row's data, and the rows between are skipped.
-    data_ += rom_.U16(pattern_ + 2 * ((uint32_t(row_) >> 2) & 0xF));
-    for (int left = row_ & 3; left > 0;)
+    const auto part = [volume](int32_t point)
     {
-        const uint8_t flags = rom_.U8(data_++);
-        if (!flags)
-        {
-            left--;
-            continue;
-        }
+        return std::abs(int64_t((uint32_t(std::clamp(point, 0, 255)) * volume) >> 3) - int64_t((volume << 7) >> 3));
+    };
 
-        ReadEntry(rom_, info_.build, flags, data_);
-    }
-}
-
-void Player::NextRow()
-{
-    if (info_.build < Build::kV1_2_2_15)
-    {
-        OldNextRow();
-        return;
-    }
-
-    if (info_.build < Build::k2003_09_01)
-    {
-        NextRowPlayer();
-        return;
-    }
-
-    // A jump goes to its order's first row, through the order's end.
-    const bool byte_rows = info_.build < Build::k2004_09_17;
-    if (goto_order_ >= 0)
-    {
-        order_ = uint8_t(goto_order_ - 1);
-        row_ = byte_rows ? 0xFE : 0x2000;
-        goto_order_ = -1;
-    }
-
-    row_ = byte_rows ? uint8_t(row_ + 1) : uint16_t(row_ + 1);
-    if (row_ < PatternRows(rom_, info_.build, pattern_) && goto_row_ < 0)
-    {
-        return;
-    }
-
-    // The next order, past the markers between songs (+++).
-    const bool marker = NextOrder(module_, order_);
-
-    // Past the last order, or at a marker in song mode, the module goes back to its restart or its song's start.
-    if (order_ >= module_.order_count || (marker && (mode_ & kModeSong)))
-    {
-        order_ = uint8_t(song_start_);
-        if (!(mode_ & kModeLoop))
-        {
-            StopModule();
-            return;
-        }
-    }
-
-    row_ = 0;
-    FindRow();
-
-    // A break goes to its row of the next order, or the first row if the pattern is shorter.
-    if (goto_row_ >= 0)
-    {
-        row_ = uint32_t(goto_row_) >= PatternRows(rom_, info_.build, pattern_) ? uint16_t(0) : uint16_t(goto_row_);
-        FindRow();
-        goto_row_ = -1;
-    }
+    const bool old = info_.build < Build::kV1_4;
+    const int64_t level = old ? int64_t(info_.master_volume) : int64_t(info_.master_volume & 0xFF);
+    const int64_t peak = (std::max(part(low), part(high)) * level * 2) >> shift_;
+    int32_t& kept = peaks_[size_t(owner)][size_t(side)];
+    kept = std::max(kept, int32_t(std::min<int64_t>(peak, INT32_MAX)));
 }
 
 } // namespace agblib::krawall

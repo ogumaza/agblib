@@ -6,7 +6,8 @@
 // values. It starts a song with the manager's start and its ramp of the music volume up from 0, or plays a jingle at
 // the manager's music volume. Each frame runs the manager's routine of the vertical count, then its routine of the
 // vertical blank. The first takes a step of the ramps and runs the frame routine, and the second swaps the buffers.
-// It's the reference for the model of the driver (engine_software::Player).
+// A start with SongStart::frame_in_start runs the routine of the vertical count within the start: the first frame
+// then plays what that routine mixed. It's the reference for the model of the driver (engine_software::Player).
 
 #pragma once
 
@@ -29,10 +30,12 @@ public:
     GameDriver(const GameDriver&) = delete;
     GameDriver& operator=(const GameDriver&) = delete;
 
-    // Starts song `song` of `info.songs` as the game does.
-    void Start(int song);
+    // Starts song `song` of `info.songs` as the game does. `first_music` says whether the start is the game's first
+    // music since power-on. A later start makes the steps marked GameStep::later_start.
+    void Start(int song, bool first_music = true);
 
-    // Runs one frame: the routine of the vertical count, then the vertical blank's.
+    // Runs one frame: the routine of the vertical count, then the vertical blank's. The frame's bytes are those of the
+    // buffer that the swap gives the sound DMA.
     void Frame();
 
     // The bytes that the last frame's mix wrote for FIFO A.
@@ -44,10 +47,11 @@ private:
     const DriverInfo& info_;
     agb::System system_;
     std::vector<int8_t> output_;
+    uint32_t start_buffer_ = 0; // where the start's routine of the vertical count mixed, or 0
 };
 
-// Makes each of `steps` on `system`, in order.
-void RunSteps(agb::System& system, std::span<const GameStep> steps);
+// Makes each of `steps` on `system`, in order. A first music skips the steps marked GameStep::later_start.
+void RunSteps(agb::System& system, std::span<const GameStep> steps, bool first_music = true);
 
 // Makes the game's set-up of the manager and the driver on `system` (SetUpSteps()), with the manager's object at
 // `info.build.manager.object`.

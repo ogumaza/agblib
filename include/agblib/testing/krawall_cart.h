@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT
 
 // Builds small cartridges with Krawall for tests: a synthetic copy of the code patterns that detection reads, the
-// player's tables, the game's samples and the modules. A Pattern holds a pattern's rows as Cells, and a Cart places
-// modules of patterns. LoopingCells returns the cells of a test module that loops every 5 rows.
+// player's tables, the game's samples and the modules. A Cart places modules of the patterns that
+// ntdlib/testing/krawall_files.h writes, with that header's tables and test samples.
 
 #pragma once
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "ntdlib/krawall/build.h"
+#include "ntdlib/krawall/module.h"
+#include "ntdlib/testing/krawall_files.h"
 
 #include "agblib/agb/gba.h"
 #include "agblib/krawall/driver.h"
@@ -22,13 +25,13 @@ namespace agblib::testing::krawall_cart
 {
 
 using agblib::agb::kRomBase;
-using agblib::krawall::Build;
-using agblib::krawall::kModeJingle;
-using agblib::krawall::kModulePatterns;
-using agblib::krawall::kOrderEnd;
-using agblib::krawall::kOrderSkip;
-using agblib::krawall::kPatternRows;
-using agblib::krawall::PatternData;
+using ntdlib::krawall::Build;
+using ntdlib::krawall::kModeJingle;
+using ntdlib::krawall::kModulePatterns;
+using ntdlib::krawall::kOrderEnd;
+using ntdlib::krawall::kOrderSkip;
+using ntdlib::testing::krawall_files::Cell;
+using ntdlib::testing::krawall_files::Pattern;
 
 // Addresses in a test cartridge: the code patterns that detection reads, the game's calls of the library's settings,
 // the game's routine that plays a jingle and its calls, the game's routine that plays an entry of its table of what it
@@ -59,42 +62,6 @@ inline constexpr uint32_t kModuleTable = kRomBase + 0x2200;
 inline constexpr uint32_t kPlayTable = kRomBase + 0x2800;
 inline constexpr uint32_t kSampleData = kRomBase + 0x3000;
 inline constexpr uint32_t kModules = kRomBase + 0x4000;
-
-// The test samples: one that loops forwards, one that doesn't loop, and one that loops back and forth.
-inline constexpr uint32_t kForwardPoints = 128, kForwardLoop = 32;
-inline constexpr uint32_t kOneShotPoints = 1024;
-inline constexpr uint32_t kBidiPoints = 64, kBidiLoop = 16;
-
-// The effects that the test modules use.
-inline constexpr uint8_t kSetSpeed = 1, kJump = 4, kBreak = 5, kVolumeSlide = 6, kPortaUp = 15, kOffset = 27, kPan = 34;
-
-// The ticks of a row and the mixer's samples of a tick in the test modules: speed 3, and tempo 125, whose ticks the
-// sound timer makes 4 times 245760 / 3000 samples long.
-inline constexpr int kSpeed = 3;
-inline constexpr uint32_t kTickSamples = 4 * (245760 / 3000);
-
-// The rate that the player plays C-4 at with no fine tune: 8363 Hz, from the clock over C-4's period, 1712.
-inline constexpr uint32_t kC4Rate = 14317456 / 1712;
-
-// An event of a test pattern: a row, a channel, and the note, instrument, volume byte, effect and operand, with -1 for
-// what the event leaves out.
-struct Cell
-{
-    int row = 0;
-    int channel = 0;
-    int note = -1;
-    int instrument = 0;
-    int volume = -1;
-    int effect = -1;
-    int op = 0;
-};
-
-// A test pattern: its rows, and its events.
-struct Pattern
-{
-    int rows = 0;
-    std::vector<Cell> cells;
-};
 
 // A cartridge image being put together: a synthetic copy of the code patterns that detection reads, Krawall's tables,
 // and the game's samples and modules.
@@ -136,7 +103,7 @@ public:
         for (const Pattern& p : patterns)
         {
             addresses.push_back(header);
-            header = WritePattern(header, p);
+            header = ntdlib::testing::krawall_files::WritePattern(*this, header, p, Build::k2003_09_01);
         }
 
         const uint32_t next = header;
@@ -147,25 +114,9 @@ public:
             Resize(size_);
         }
 
-        // The header: an order for each pattern, the pans, the global volume, speed and tempo, and the patterns'
-        // addresses.
-        Put8(header, uint8_t(channels));
-        Put8(header + 1, uint8_t(patterns.size()));
-        Put8(header + 2, 0);
-        for (uint32_t o = 0; o < 256; o++)
-        {
-            Put8(header + 3 + o, o < patterns.size() ? uint8_t(o) : kOrderEnd);
-        }
-
-        Put8(header + 0x163, 64);
-        Put8(header + 0x164, uint8_t(kSpeed));
-        Put8(header + 0x165, 125);
-        for (size_t i = 0; i < addresses.size(); i++)
-        {
-            Put32(header + kModulePatterns + 4 * uint32_t(i), addresses[i]);
-        }
-
-        const uint32_t end = at ? next : header + kModulePatterns + 4 * uint32_t(patterns.size());
+        const uint32_t table_end =
+            ntdlib::testing::krawall_files::WriteModuleHeader(*this, header, channels, addresses, Build::k2003_09_01);
+        const uint32_t end = at ? next : table_end;
         next_module_ = (end + 0xFF) & ~0xFFu;
         if (listed)
         {
@@ -257,126 +208,19 @@ public:
     }
 
 private:
-    // Writes pattern `p` at `pattern`: an index of every 4th row's data, the rows and the data. Returns the next word's
-    // address after it.
-    uint32_t WritePattern(uint32_t pattern, const Pattern& p)
-    {
-        std::vector<uint8_t> data;
-        for (int row = 0; row < p.rows; row++)
-        {
-            if (row % 4 == 0)
-            {
-                Put16(pattern + 2 * uint32_t(row / 4), uint16_t(data.size()));
-            }
-
-            for (const Cell& c : p.cells)
-            {
-                if (c.row != row)
-                {
-                    continue;
-                }
-
-                const uint8_t follow = uint8_t(c.channel | (c.note >= 0 ? 0x20 : 0) | (c.volume >= 0 ? 0x40 : 0) |
-                                               (c.effect >= 0 ? 0x80 : 0));
-                data.push_back(follow);
-                if (c.note >= 0)
-                {
-                    data.push_back(uint8_t(c.note << 1 | (c.instrument >> 8)));
-                    data.push_back(uint8_t(c.instrument));
-                }
-
-                if (c.volume >= 0)
-                {
-                    data.push_back(uint8_t(c.volume));
-                }
-
-                if (c.effect >= 0)
-                {
-                    data.push_back(uint8_t(c.effect));
-                    data.push_back(uint8_t(c.op));
-                }
-            }
-            data.push_back(0);
-        }
-
-        for (int i = (p.rows + 3) / 4; i < 16; i++)
-        {
-            Put16(pattern + 2 * uint32_t(i), Get16(pattern + 2 * uint32_t((p.rows - 1) / 4)));
-        }
-
-        Put8(pattern + kPatternRows, uint8_t(p.rows));
-        const uint32_t start = PatternData(Build::k2003_09_01, pattern);
-        for (size_t i = 0; i < data.size(); i++)
-        {
-            Put8(start + uint32_t(i), data[i]);
-        }
-
-        return (start + uint32_t(data.size()) + 3) & ~3u;
-    }
-
-    // Writes the player's tables: the waves of the vibrato, the periods of the notes from C-0, each octave's half the
-    // last's, the fine tunes and the linear frequencies, with the values that detection looks for first. Then the
-    // samples and their table.
+    // Writes the player's tables, then the samples and their table.
     void WriteTables()
     {
-        const double kPi = std::acos(-1.0);
-        const int16_t kRandom[16] = {-28,  185,  162, -32, -161, 170,  -222, -186,
-                                     -177, -193, -2,  232, -252, -133, 121,  -127};
-        for (uint32_t i = 0; i < 64; i++)
-        {
-            Put16(kSineTable + 2 * i, uint16_t(int16_t(std::lround(255 * std::sin(2 * kPi * i / 64)))));
-            Put16(kRampTable + 2 * i, uint16_t(int16_t(i < 32 ? 8 * i : 8 * (int(i) - 64))));
-            Put16(kSquareTable + 2 * i, uint16_t(int16_t(i < 32 ? 255 : -255)));
-            Put16(kRandomTable + 2 * i, uint16_t(i < 16 ? kRandom[i] : int16_t(i * 7)));
-        }
-
-        const uint16_t kPeriods[12] = {27392, 25855, 24403, 23034, 21741, 20521,
-                                       19369, 18282, 17256, 16287, 15373, 14510};
-        for (uint32_t n = 0; n < 120; n++)
-        {
-            Put16(kPeriodTable + 2 * n, uint16_t(kPeriods[n % 12] >> (n / 12)));
-        }
-
-        const uint16_t kFineTunes[8] = {34716, 34654, 34591, 34529, 34467, 34405, 34343, 34281};
-        for (uint32_t i = 0; i < 64; i++)
-        {
-            Put16(kFineTuneTable + 2 * i,
-                  i < 8 ? kFineTunes[i] : uint16_t(std::lround(32768 * std::pow(2.0, (32.0 - i) / 32 / 12))));
-        }
-
-        const uint32_t kLinear[6] = {1096155136, 1097144902, 1098135561, 1099127114, 1100119563, 1101112908};
-        for (uint32_t i = 0; i < 768; i++)
-        {
-            Put32(kLinearTable + 4 * i,
-                  i < 6 ? kLinear[i] : uint32_t(std::lround(1096155136 * std::pow(2.0, i / 768.0))));
-        }
-
-        // Each sample's header: its loop's length, its end, its rate at C-4, fine tune, relative note, volume, pan,
-        // loop and interpolation, then its points.
-        struct TestSample
-        {
-            uint32_t points;
-            uint32_t loop_length;
-            uint8_t loop;
-            uint8_t volume;
-        };
-        const TestSample kSamples[3] = {
-            {kForwardPoints, kForwardLoop, 1, 64}, {kOneShotPoints, 0, 0, 48}, {kBidiPoints, kBidiLoop, 2, 40}};
-        uint32_t at = kSampleData;
-        for (uint32_t s = 0; s < 3; s++)
-        {
-            Put32(kSampleTable + 4 * s, at);
-            Put32(at, kSamples[s].loop_length);
-            Put32(at + 4, at + 0x12 + kSamples[s].points);
-            Put32(at + 8, 8363);
-            Put8(at + 0xE, kSamples[s].volume);
-            Put8(at + 0x10, kSamples[s].loop);
-            for (uint32_t i = 0; i < kSamples[s].points; i++)
-            {
-                Put8(at + 0x12 + i, uint8_t(128 + 100 * std::sin(2 * kPi * i / 16)));
-            }
-            at = (at + 0x12 + kSamples[s].points + 3) & ~3u;
-        }
+        ntdlib::krawall::PlayerInfo at;
+        at.sine = kSineTable;
+        at.ramp = kRampTable;
+        at.square = kSquareTable;
+        at.random = kRandomTable;
+        at.periods = kPeriodTable;
+        at.fine_tunes = kFineTuneTable;
+        at.linear = kLinearTable;
+        ntdlib::testing::krawall_files::WritePlayerTables(*this, at);
+        ntdlib::testing::krawall_files::WriteTestSamples(*this, kSampleTable, kSampleData, Build::k2003_09_01);
     }
 
     // Writes the patterns of krapPlay(), the loads of the tables in the row's routine, the timers' setup,
@@ -412,15 +256,5 @@ private:
     size_t size_ = 0x10000;
     int listed_ = 0;
 };
-
-// The test module: a note on each channel, a volume slide, a note from a point within its sample, a portamento, and a
-// jump back to the start. The jump loops the module every 5 rows.
-inline std::vector<Cell> LoopingCells()
-{
-    return {
-        {0, 0, 49, 1, 0x50, -1, 0},       {0, 1, 53, 2, -1, kPan, 0x20},     {1, 0, -1, 0, -1, kVolumeSlide, 0x04},
-        {2, 1, 53, 2, -1, kOffset, 0x01}, {3, 0, -1, 0, -1, kPortaUp, 0x10}, {4, 0, -1, 0, -1, kJump, 0x00},
-    };
-}
 
 } // namespace agblib::testing::krawall_cart

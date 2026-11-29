@@ -343,29 +343,8 @@ bool PlayModule(const Simulate& simulate, const ConvertSettings& settings, Instr
 // Sets the report's length, loop and tempo from the run's plan and the timing.
 void ReportModuleTimes(const ModuleRun& run, const ModuleTiming& timing, SongReport& report);
 
-// Writes the conductor track of a module's MIDI file: its name `title`, the description `about`, the bars' signatures
-// and the tempo map of `timing`, and the loop's markers and the end of `plan`, at the MIDI ticks of `ticks`. `Timing`
-// has the fields `meter`, `bars` and `tempos` of ModuleTiming, and `Plan` the fields of ModulePlan.
-template <typename Timing, typename Plan>
-void WriteModuleConductor(MidiTrack& conductor, const std::string& title, const std::string& about,
-                          const Timing& timing, const std::vector<uint32_t>& ticks, const Plan& plan)
-{
-    conductor.Name(title);
-    conductor.Meta(0, 0x01, about);
-    WriteBarSignatures(conductor, timing.bars, timing.meter);
-    for (const auto& [tick, micros] : timing.tempos)
-    {
-        conductor.Tempo(tick, micros);
-    }
-
-    if (plan.loops)
-    {
-        conductor.Meta(ticks[plan.loop_start], 0x06, "loopStart");
-        conductor.Meta(ticks[plan.loop_end], 0x06, "loopEnd");
-    }
-
-    conductor.SetEnd(ticks[plan.end]);
-}
+// Writes the conductor track of a module's MIDI file (ntdlib's steps).
+using ntdlib::sequence_export::steps::WriteModuleConductor;
 
 // The MIDI file's bytes: a conductor track with the tempo map, then a track for each channel that plays notes.
 std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string& about, const ModuleRun& run,

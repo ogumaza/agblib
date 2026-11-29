@@ -100,9 +100,15 @@ using agblib::sequence_export::agb::AddTuning;
 using agblib::sequence_export::agb::BankProgram;
 using agblib::sequence_export::agb::BendRangeFor;
 using agblib::sequence_export::agb::BendValue;
+using agblib::sequence_export::agb::FullLevelsWarning;
 using agblib::sequence_export::agb::KeyHz;
+using agblib::sequence_export::agb::kFifoLevel;
 using agblib::sequence_export::agb::kSmallBend;
+using agblib::sequence_export::agb::LevelLaw;
+using agblib::sequence_export::agb::LevelLawOf;
 using agblib::sequence_export::agb::LevelsToControllers;
+using agblib::sequence_export::agb::LevelTally;
+using agblib::sequence_export::agb::LinearSidesPan;
 using agblib::sequence_export::agb::Looped;
 using agblib::sequence_export::agb::MelodicChannel;
 using agblib::sequence_export::agb::MidiFile;
@@ -637,9 +643,9 @@ struct ZoneSound
 
 // Returns the pan of a zone that plays a drum at pan `pan` on a voice of type `type`. The driver contains a sample
 // voice's pan to 0 to 127 and gives the voice levels of 127 - pan on the left and pan on the right. CC10 plays a
-// track's notes at the centre (0x40) in the middle. The zone gives the ratio of the drum's levels to the centre's. A
-// PSG voice plays on both sides at the centre. At any other pan, it plays on one side alone.
-int DrumZonePan(int pan, uint8_t type)
+// track's notes at the centre (0x40) in the middle. The zone gives the ratio of the drum's levels to the centre's, by
+// `law`. A PSG voice plays on both sides at the centre. At any other pan, it plays on one side alone.
+int DrumZonePan(int pan, uint8_t type, const LevelLaw& law)
 {
     if (type != kSampleType)
     {
@@ -647,7 +653,10 @@ int DrumZonePan(int pan, uint8_t type)
     }
 
     pan = std::clamp(pan, 0, 127);
-    return SidesPan((127 - pan) / double(127 - kCentre), pan / double(kCentre));
+    const double left = (127 - pan) / double(127 - kCentre);
+    const double right = pan / double(kCentre);
+
+    return law.linear ? LinearSidesPan(left, right) : SidesPan(left, right);
 }
 
 // A note as the MIDI file plays it.
@@ -713,8 +722,10 @@ struct Cut
 class NoteMaker
 {
 public:
-    NoteMaker(const Rom& rom, const DriverInfo& info, const Simulation& sim, uint32_t track_mask)
-        : rom_(rom), info_(info), sim_(sim), mask_(track_mask)
+    // A drum's zone takes its pan by `law` (DrumZonePan()).
+    NoteMaker(const Rom& rom, const DriverInfo& info, const Simulation& sim, uint32_t track_mask,
+              const LevelLaw& law = {})
+        : rom_(rom), info_(info), sim_(sim), mask_(track_mask), law_(law)
     {
     }
 
@@ -1102,7 +1113,7 @@ private:
         z.own_pan = lk.drum;
         if (lk.drum)
         {
-            z.pan = DrumZonePan(lk.drum_pan, e.type);
+            z.pan = DrumZonePan(lk.drum_pan, e.type, law_);
         }
 
         switch (e.type)
@@ -1223,6 +1234,7 @@ private:
     const DriverInfo& info_;
     const Simulation& sim_;
     uint32_t mask_;
+    LevelLaw law_;
     std::vector<Program> programs_;
     std::vector<std::string> warnings_;
     std::vector<Cut> cuts_;
@@ -1383,40 +1395,45 @@ std::array<bool, kPlayerTracks> PsgTracks(const std::vector<Note>& notes, const 
 // both sides at the centre pan, 0x40. At any other pan, it plays at twice the level on one side alone
 // (Sequencer::WritePan() and PsgLevel()). `psg` is set when every note that the track plays is a PSG note other than a
 // drum (see PsgTracks()). The controllers then follow the PSG's rule. TrackLevels() gives the two sides the same sum at
-// every pan: twice the level of each side at the centre. CC11 plays the levels times `scale` (see VelocityScales()).
-void TrackControllers(Revision revision, const Levels& l, bool psg, double scale, int& cc10, int& cc11)
+// every pan: twice the level of each side at the centre. CC11 plays the levels times `scale` (see VelocityScales()), by
+// `law`. Returns the level of LevelsToControllers.
+double TrackControllers(Revision revision, const Levels& l, bool psg, double scale, const LevelLaw& law, int& cc10,
+                        int& cc11)
 {
     auto [left, right] = TrackLevels(revision, l.pan, l.volume, l.player_volume, l.player_volume2);
     left *= scale;
     right *= scale;
     if (!psg || l.pan == kCentre)
     {
-        LevelsToControllers(left, right, cc10, cc11);
-        return;
+        return LevelsToControllers(left, right, law, cc10, cc11);
     }
 
     const double side = left + right;
-    LevelsToControllers(l.pan < kCentre ? side : 0, l.pan < kCentre ? 0 : side, cc10, cc11);
+
+    return LevelsToControllers(l.pan < kCentre ? side : 0, l.pan < kCentre ? 0 : side, law, cc10, cc11);
 }
 
 // Returns CC11 for a note at full velocity on PSG channel `c` at volume `volume` (0-15, or -1 when the channel is off).
 // The note plays on the sides that `nr51` enables for the channel. The driver's volume already contains the note's
 // velocity and the volumes. Volume 15 plays at the level that PsgShare() gives it against a full-scale sample. A
-// SoundFont's PSG samples contain that share. The note's CC10 comes from its track's pan (see TrackControllers()).
-int PsgExpression(Revision revision, double volume, uint8_t nr51, int c)
+// SoundFont's PSG samples contain that share. The note's CC10 comes from its track's pan (see TrackControllers()). CC11
+// follows `law`. `levels` takes the level of LevelsToControllers.
+int PsgExpression(Revision revision, double volume, uint8_t nr51, int c, const LevelLaw& law, LevelTally& levels)
 {
     const double level = std::max(volume, 0.0) / PsgShare(revision);
     int cc10 = 64, cc11 = 0;
-    LevelsToControllers((nr51 >> (c + 4) & 1) ? level : 0, (nr51 >> c & 1) ? level : 0, cc10, cc11);
+    levels.Add(LevelsToControllers((nr51 >> (c + 4) & 1) ? level : 0, (nr51 >> c & 1) ? level : 0, law, cc10, cc11));
 
     return cc11;
 }
 
-// Returns the CC11 of a PSG voice's note in frame `f`, from its channel's volume at the frame's start.
-int NoteExpression(const Simulation& sim, Revision revision, const Note& n, uint32_t f)
+// Returns the CC11 of a PSG voice's note in frame `f`, from its channel's volume at the frame's start, by `law`.
+// `levels` takes the level of LevelsToControllers.
+int NoteExpression(const Simulation& sim, Revision revision, const Note& n, uint32_t f, const LevelLaw& law,
+                   LevelTally& levels)
 {
     const FrameData& d = sim.frames[f];
-    return PsgExpression(revision, d.volume[size_t(n.psg)], d.nr51, n.psg);
+    return PsgExpression(revision, d.volume[size_t(n.psg)], d.nr51, n.psg, law, levels);
 }
 
 // A change of a track's levels: its tick, the levels from there on, and whether it sets the track's pan.
@@ -1501,15 +1518,19 @@ std::vector<LevelChange> LevelRecords(const Levels& start, const std::vector<Lev
     return records;
 }
 
-// The amplitude of a track's levels on both sides, in 128ths, that CC11 plays at 127 (see LevelsToControllers()).
+// The amplitude of a track's levels on both sides, in 128ths, that CC11 plays at 127 by the sin/cos law (see
+// LevelsToControllers()).
 constexpr double kLoudestLevels = 127 * std::numbers::sqrt2;
 
 // Returns, for each of the player's tracks, the factor that its CC11 raises its levels by. The driver plays a sample
 // note's level in proportion to its velocity. The velocity goes up to 255. A MIDI note's velocity stops at 127. A
 // track's sample notes therefore play at their velocity divided by the factor. The factor is the loudest sample note's
-// velocity over 127, and at least 1. It stops where CC11 would pass 127 at the track's loudest levels.
+// velocity over 127, and at least 1. It stops where CC11 would pass 127 at the track's loudest levels by `law`: where
+// their amplitude reaches kLoudestLevels by the sin/cos law, or where their sum reaches the law's full level by the
+// linear law.
 std::array<double, kPlayerTracks> VelocityScales(Revision revision, const Levels& start, const std::vector<Note>& notes,
-                                                 const std::array<std::vector<LevelChange>, kPlayerTracks>& changes)
+                                                 const std::array<std::vector<LevelChange>, kPlayerTracks>& changes,
+                                                 const LevelLaw& law)
 {
     std::array<int, kPlayerTracks> loudest{};
     for (const Note& n : notes)
@@ -1528,10 +1549,10 @@ std::array<double, kPlayerTracks> VelocityScales(Revision revision, const Levels
         {
             const Levels& l = r.levels;
             const auto [left, right] = TrackLevels(revision, l.pan, l.volume, l.player_volume, l.player_volume2);
-            const double amplitude = std::hypot(left, right);
+            const double amplitude = law.linear ? left + right : std::hypot(left, right);
             if (amplitude > 0)
             {
-                scale = std::min(scale, kLoudestLevels / amplitude);
+                scale = std::min(scale, (law.linear ? law.full : kLoudestLevels) / amplitude);
             }
         }
 
@@ -1588,21 +1609,22 @@ std::map<uint64_t, bool> LevelTicks(const std::vector<LevelChange>& records, con
 // CC11 is written again at the first tick at or after `loop` that sets it, even if its value hasn't changed. CC10
 // follows the pan alone. It's written again at the first level-change record that sets the pan. `start` gives the
 // levels before the track's first change. With `psg`, the controllers follow the PSG's rule (see TrackControllers()).
-// CC11 plays the track's levels times `scale` (see VelocityScales()).
+// CC11 plays the track's levels times `scale` (see VelocityScales()), by `law`. Returns the tally of the levels.
 //
 // `spans` contains each of the notes' stretches of CC11, in the order of their note ons. Where it's empty, CC11 follows
 // the track's levels. At each tick, of the spans that contain the tick, the one with the latest note on sets CC11.
 // Where no span contains a tick, CC11 keeps the value that the last span left. A level change then gives the track's
 // levels times the last share of a sample note's span. The driver's release keeps the envelope's level that the voice
 // had reached. After a PSG voice's span, a level change gives the track's levels.
-void WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale, const Levels& start,
-                 const std::vector<LevelChange>& changes, const std::vector<ExpressionSpan>& spans,
-                 std::optional<uint64_t> loop)
+LevelTally WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale, const Levels& start,
+                       const std::vector<LevelChange>& changes, const std::vector<ExpressionSpan>& spans,
+                       std::optional<uint64_t> loop, const LevelLaw& law)
 {
     const std::vector<LevelChange> records = LevelRecords(start, changes);
 
     int cc10 = -1, cc11 = -1;
     int level11 = 0; // CC11 for the track's levels
+    LevelTally tally;
     Levels levels = start;
     double share = 1; // the last share of the track's levels that a span gave
     bool again10 = loop.has_value(), again11 = loop.has_value();
@@ -1620,7 +1642,7 @@ void WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale
             const bool write10 = looped && again10 && change.pan;
             again10 = again10 && !write10;
             int n10 = cc10 < 0 ? 64 : cc10;
-            TrackControllers(revision, change.levels, psg, scale, n10, level11);
+            tally.Add(TrackControllers(revision, change.levels, psg, scale, law, n10, level11));
             if (n10 != cc10 || write10)
             {
                 mt.Control(uint32_t(tick), c, cc::kPan, cc10 = n10);
@@ -1658,7 +1680,7 @@ void WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale
 
             share = shares[k].second;
             int unused10 = 64;
-            TrackControllers(revision, levels, psg, scale * share, unused10, n11);
+            tally.Add(TrackControllers(revision, levels, psg, scale * share, law, unused10, n11));
         }
         else if (held.empty() && !returns)
         {
@@ -1667,7 +1689,7 @@ void WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale
         else if (held.empty())
         {
             int unused10 = 64;
-            TrackControllers(revision, levels, psg, scale * share, unused10, n11);
+            tally.Add(TrackControllers(revision, levels, psg, scale * share, law, unused10, n11));
         }
 
         const bool write11 = looped && again11;
@@ -1677,6 +1699,8 @@ void WriteLevels(MidiTrack& mt, int c, Revision revision, bool psg, double scale
             mt.Control(uint32_t(tick), c, cc::kExpression, cc11 = n11);
         }
     }
+
+    return tally;
 }
 
 // Writes a track's pitch bends: each frame's at the frame's start, and each note's first frame's at its note on. The
@@ -1766,10 +1790,12 @@ MidiNoteEnds EndsInMidi(const std::vector<const Note*>& notes)
 
 // Writes a track's notes, each with its program. The program starts as `program`, and is written again at the first
 // note at or after `loop`, the loop's start: a looping player retains the program from the loop's end. EndsInMidi()
-// gives the notes' ends. A sample note's velocity is divided by `scale` (see VelocityScales()).
-void WriteNotes(MidiTrack& mt, int c, const std::vector<const Note*>& notes, const std::vector<BankProgram>& slots,
-                int program, double scale, std::optional<uint64_t> loop)
+// gives the notes' ends. A sample note's velocity is divided by `scale` (see VelocityScales()). Returns the tally of
+// the sample notes' velocities over 127: a velocity above 127 stops at 127.
+LevelTally WriteNotes(MidiTrack& mt, int c, const std::vector<const Note*>& notes,
+                      const std::vector<BankProgram>& slots, int program, double scale, std::optional<uint64_t> loop)
 {
+    LevelTally velocities;
     const MidiNoteEnds ends = EndsInMidi(notes);
     for (size_t i = 0; i < notes.size(); i++)
     {
@@ -1798,7 +1824,13 @@ void WriteNotes(MidiTrack& mt, int c, const std::vector<const Note*>& notes, con
 
         mt.NoteOn(uint32_t(note->on), c, note->key, MidiVelocity(*note, scale));
         mt.NoteOff(uint32_t(ends.offs[i]), c, note->key);
+        if (note->psg < 0)
+        {
+            velocities.Add(note->velocity / (127 * scale));
+        }
     }
+
+    return velocities;
 }
 
 // Returns the share of each track's levels at which the track's sample notes play in each frame. A MIDI channel has one
@@ -1864,9 +1896,12 @@ bool FirstPassRepeats(const Rom& rom, const DriverInfo& info, const Simulation& 
     const std::vector<Note> notes = maker.Make();
     const std::array<bool, kPlayerTracks> psg = PsgTracks(notes, maker.Programs());
     const std::array<std::vector<LevelChange>, kPlayerTracks> changes = TrackChanges(sim);
-    const std::array<double, kPlayerTracks> scales = VelocityScales(info.revision, StartLevels(sim), notes, changes);
+    const LevelLaw law;
+    const std::array<double, kPlayerTracks> scales =
+        VelocityScales(info.revision, StartLevels(sim), notes, changes, law);
     const std::array<std::vector<double>, kPlayerTracks> shares = TrackShares(sim, notes);
     const SongPlan& plan = sim.plan;
+    LevelTally unused;
     PassComparison passes(plan.loop_start, plan.loop_end - plan.loop_start);
     for (const Note& n : notes)
     {
@@ -1879,18 +1914,19 @@ bool FirstPassRepeats(const Rom& rom, const DriverInfo& info, const Simulation& 
         const auto after = std::upper_bound(list.begin(), list.end(), n.on, by_tick);
         const Levels levels = after == list.begin() ? StartLevels(sim) : std::prev(after)->levels;
         int cc10 = 64, cc11 = 0;
-        TrackControllers(info.revision, levels, psg[size_t(n.track)], scales[size_t(n.track)], cc10, cc11);
+        TrackControllers(info.revision, levels, psg[size_t(n.track)], scales[size_t(n.track)], law, cc10, cc11);
 
         // A PSG voice's note starts at its channel's volume, and a sample note at its track's share (see
         // TrackShares()).
         if (n.psg >= 0)
         {
-            cc11 = NoteExpression(sim, info.revision, n, n.frame);
+            cc11 = NoteExpression(sim, info.revision, n, n.frame, law, unused);
         }
         else
         {
             const double share = shares[size_t(n.track)][n.frame];
-            TrackControllers(info.revision, levels, psg[size_t(n.track)], scales[size_t(n.track)] * share, cc10, cc11);
+            TrackControllers(info.revision, levels, psg[size_t(n.track)], scales[size_t(n.track)] * share, law, cc10,
+                             cc11);
         }
 
         // A note's bend is its track's newest voice's in the frame it starts. A voice that the note didn't take can
@@ -1910,7 +1946,8 @@ bool FirstPassRepeats(const Rom& rom, const DriverInfo& info, const Simulation& 
 // after its sound ends (see NoteMaker::EndSound()). A sample note gets a share at each frame in which `shares`, the
 // track's (see TrackShares()), changes, up to its note off. Returns none if no note has a step or a share.
 std::vector<ExpressionSpan> TrackSpans(const Simulation& sim, Revision revision, const std::vector<const Note*>& notes,
-                                       const std::vector<double>& shares, uint64_t end)
+                                       const std::vector<double>& shares, uint64_t end, const LevelLaw& law,
+                                       LevelTally& levels)
 {
     std::vector<ExpressionSpan> spans;
     bool steps = false;
@@ -1924,7 +1961,7 @@ std::vector<ExpressionSpan> TrackSpans(const Simulation& sim, Revision revision,
             span.end = std::min(NoteFrameTick(sim, *n, n->psg_end), end);
             for (uint32_t f = n->frame; f < n->psg_end && NoteFrameTick(sim, *n, f) < end; f++)
             {
-                const int value = NoteExpression(sim, revision, *n, f);
+                const int value = NoteExpression(sim, revision, *n, f, law, levels);
                 if (span.steps.empty() || span.steps.back().second != value)
                 {
                     span.steps.emplace_back(NoteFrameTick(sim, *n, f), value);
@@ -1966,11 +2003,14 @@ std::vector<ExpressionSpan> TrackSpans(const Simulation& sim, Revision revision,
 
 // Encodes the MIDI file: a conductor track, then a track for each of the player's tracks that plays notes, with the
 // levels of the driver's revision. `psg` gives the tracks whose notes are all PSG notes (see PsgTracks()). Each of
-// `cuts` writes All Sound Off on its track's channel.
+// `cuts` writes All Sound Off on its track's channel. The levels follow `law`, and `levels` takes their tally by the
+// MIDI file's tracks. A track's highest level is the highest of its CC11 times the highest of its sample notes'
+// velocities over 127, where that's above 1: no note plays louder. Its count adds the notes whose velocities stop at
+// 127.
 std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& about, Revision revision,
                                 const Simulation& sim, const std::vector<Note>& notes,
                                 const std::array<bool, kPlayerTracks>& psg, const std::vector<BankProgram>& slots,
-                                const std::vector<Cut>& cuts)
+                                const std::vector<Cut>& cuts, const LevelLaw& law, agb::TrackLevels& levels)
 {
     constexpr uint16_t kDivision = kTicksPerQuarter;
     const SongPlan& plan = sim.plan;
@@ -1999,8 +2039,9 @@ std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& abo
     const std::optional<uint64_t> loop = plan.loops && loop_start > 0 ? std::optional(loop_start) : std::nullopt;
 
     const auto changes = TrackChanges(sim);
-    const std::array<double, kPlayerTracks> scales = VelocityScales(revision, StartLevels(sim), notes, changes);
+    const std::array<double, kPlayerTracks> scales = VelocityScales(revision, StartLevels(sim), notes, changes, law);
     const std::array<std::vector<double>, kPlayerTracks> shares = TrackShares(sim, notes);
+    size_t track = 0; // the MIDI file's last track
     for (int n = 0; n < kPlayerTracks; n++)
     {
         std::vector<const Note*> list;
@@ -2019,6 +2060,7 @@ std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& abo
 
         const int c = MelodicChannel(n);
         MidiTrack& mt = midi.AddTrack();
+        ++track;
         mt.Name(seqlib::midi::DefaultTrackName(n));
         mt.SetEnd(end);
 
@@ -2047,9 +2089,17 @@ std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& abo
             WriteBends(mt, c, sim, n, list, range, loop);
         }
 
-        WriteLevels(mt, c, revision, psg[size_t(n)], scales[size_t(n)], StartLevels(sim), changes[size_t(n)],
-                    TrackSpans(sim, revision, list, shares[size_t(n)], end), loop);
-        WriteNotes(mt, c, list, slots, program, scales[size_t(n)], loop);
+        LevelTally expressions;
+        const std::vector<ExpressionSpan> spans =
+            TrackSpans(sim, revision, list, shares[size_t(n)], end, law, expressions);
+        expressions.Add(WriteLevels(mt, c, revision, psg[size_t(n)], scales[size_t(n)], StartLevels(sim),
+                                    changes[size_t(n)], spans, loop, law));
+        const LevelTally velocities = WriteNotes(mt, c, list, slots, program, scales[size_t(n)], loop);
+        if (law.linear)
+        {
+            levels.Add(track, {.highest = expressions.highest * std::max(velocities.highest, 1.0),
+                               .full = expressions.full + velocities.full});
+        }
 
         // The cuts come in the order of their tracks and ticks. Two of a track at one tick write one CC120.
         uint64_t last = std::numeric_limits<uint64_t>::max();
@@ -2167,7 +2217,8 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     const Simulation sim = SimulateSong(rom, info, song, settings);
     report.warnings = sim.warnings;
 
-    NoteMaker maker(rom, info, sim, settings.track_mask);
+    const LevelLaw law = LevelLawOf(settings, kFifoLevel);
+    NoteMaker maker(rom, info, sim, settings.track_mask, law);
     const std::vector<Note> notes = maker.Make();
     report.warnings.insert(report.warnings.end(), maker.Warnings().begin(), maker.Warnings().end());
 
@@ -2239,8 +2290,18 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
                       settings.program.c_str());
     }
 
+    agb::TrackLevels levels;
     std::vector<uint8_t> midi = EncodeMidi(title, about, info.revision, sim, notes, PsgTracks(notes, maker.Programs()),
-                                           slots, AllSoundOffs(rom, info, song, settings, sim, maker));
+                                           slots, AllSoundOffs(rom, info, song, settings, sim, maker), law, levels);
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
+    }
 
     // The song's SoundFont, unless the instruments go in a shared one.
     Sf2File& file = sf.File();

@@ -5,7 +5,7 @@
 // volume envelopes with a sustain point and with a loop, and a pan envelope. The first song's rows use every effect
 // that the driver handles and every command of the volume column, with notes, key offs, slides to a note, a delayed
 // note, an empty row, a pattern delay, a break, a jump and the return to the restart order. The second song is a
-// jingle, and the third starts at full volume.
+// jingle, and the third starts at full volume, after a frame that the start mixes from the clip table of the set-up.
 
 #pragma once
 
@@ -266,7 +266,8 @@ inline Song ShortSong()
     return s;
 }
 
-// How the game starts each song.
+// How the game starts each song. The third song's 3 channels put the new clip table's centre on the slope of the old
+// table, for 4 channels: the frame that its start mixes contains the old table's entry there.
 inline SongStart Start(int song)
 {
     switch (song)
@@ -274,7 +275,7 @@ inline SongStart Start(int song)
     case 1:
         return {.jingle = true};
     case 2:
-        return {.frames = 1};
+        return {.frames = 1, .frame_in_start = true};
     default:
         return {.frames = 0x40};
     }

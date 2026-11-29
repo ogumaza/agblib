@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "ntdlib/sequence_export/linear_pan.h"
 #include "seqlib/sf2/units.h"
 #include "seqlib/sf2/writer.h"
 
@@ -50,6 +51,12 @@ int SidesPan(double left, double right)
     // Under the sin/cos pan law of MIDI RP-036, pan p from -1 to 1 plays the left side at cos((p + 1) * pi / 4) and the
     // right side at sin((p + 1) * pi / 4). FluidSynth and most other SoundFont players follow that law.
     return int(std::lround(500.0 * (4.0 / std::numbers::pi * std::atan2(right, left) - 1.0)));
+}
+
+int LinearSidesPan(double left, double right)
+{
+    return int(std::lround(
+        500.0 * ntdlib::sequence_export::LinearPanPosition(ntdlib::sequence_export::LinearPan(left, right))));
 }
 
 double FadeStretch(double frames)
@@ -152,28 +159,6 @@ void SetCycle(sf2::Sample& out, const std::vector<int16_t>& cycle)
     out.loop_end = uint32_t(2 * cycle.size());
 }
 
-void LengthenLoop(sf2::Sample& s)
-{
-    const uint32_t length = s.loop_end - s.loop_start;
-    while (s.loop_end - s.loop_start < kMinLoop)
-    {
-        for (uint32_t i = 0; i < length; i++)
-        {
-            s.data.push_back(s.data[s.loop_start + i]);
-        }
-
-        s.loop_end += length;
-    }
-}
-
-void AddLoopGuard(sf2::Sample& s)
-{
-    for (uint32_t i = 0; i < kLoopGuard; i++)
-    {
-        s.data.push_back(s.data[s.loop_start + i % (s.loop_end - s.loop_start)]);
-    }
-}
-
 sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t count, const char* name, uint32_t rate,
                           int root, bool loops, uint32_t loop_start)
 {
@@ -208,31 +193,6 @@ std::string AddressName(const char* kind, uint32_t address)
     std::snprintf(b, sizeof b, "%s %08X", kind, unsigned(address));
 
     return b;
-}
-
-sf2::Preset MakePreset(const std::string& name, uint16_t bank, uint16_t program, int instrument)
-{
-    sf2::Preset preset;
-    preset.name = name;
-    preset.bank = bank;
-    preset.program = program;
-    preset.zones = {{{sf2::Generator::Value(sf2::kInstrument, instrument)}, {}}};
-
-    return preset;
-}
-
-int PresetInstrument(const sf2::Preset& preset)
-{
-    return preset.zones.at(0).generators.at(0).amount;
-}
-
-sf2::Instrument MakeInstrument(const std::string& name, std::vector<sf2::Zone> zones)
-{
-    sf2::Zone global;
-    global.modulators.assign(sf2::kGlobalZoneModulators.begin(), sf2::kGlobalZoneModulators.end());
-    zones.insert(zones.begin(), std::move(global));
-
-    return {name, std::move(zones)};
 }
 
 void Sf2File::SetTitle(const std::string& title, const std::string& detail)

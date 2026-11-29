@@ -10,6 +10,9 @@
 #include <string>
 #include <vector>
 
+#include "ntdlib/krawall/module.h"
+#include "ntdlib/krawall/player.h"
+
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 #include "agblib/krawall/driver.h"
@@ -17,6 +20,10 @@
 
 namespace agblib::krawall
 {
+
+using ntdlib::krawall::kModeJingle;
+using ntdlib::krawall::PlayMode;
+
 namespace
 {
 

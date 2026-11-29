@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "ntdlib/sequence_export/steps/soundfont_parts.h"
 #include "seqlib/sf2/presets.h"
 #include "seqlib/sf2/soundfont.h"
 
@@ -41,6 +42,11 @@ int Centibels(double level);
 // Returns the SoundFont pan, from -500 (left) to 500 (right), that gives the sides levels in the ratio of `left` to
 // `right`. Both are 0 or more. Two levels of 0 give 0.
 int SidesPan(double left, double right);
+
+// Returns the SoundFont pan that a mixer that pans linearly, such as the DS's sound unit, plays at the balance of
+// `left` and `right`: the position that ntdlib's LinearPanPosition() gives ntdlib's LinearPan(). Two levels of 0 give
+// 0.
+int LinearSidesPan(double left, double right);
 
 // Returns the factor that lengthens a SoundFont fade to match a fade to silence over `frames` frames that falls in a
 // straight line in level. Such a fade stays loud for most of its length. A SoundFont's level falls in a straight line
@@ -91,30 +97,17 @@ struct NamedZones
     std::vector<sf2::Zone> zones;
 };
 
-// The shortest loop a sample gets, in points. A shorter one is repeated until it's at least this long: some players
-// can't play a very short loop.
-constexpr uint32_t kMinLoop = 32;
-
-// The points after a loop's end that repeat its start, for players that read past the end when they interpolate.
-constexpr uint32_t kLoopGuard = 8;
-
-// Returns true if `s` has a loop. A sample without one keeps the loop points 0 and 0 until Sf2File::Write().
-inline bool Looped(const sf2::Sample& s)
-{
-    return s.loop_end > s.loop_start;
-}
+// The loops of samples (ntdlib's steps).
+using ntdlib::sequence_export::steps::kLoopGuard;
+using ntdlib::sequence_export::steps::kMinLoop;
+using ntdlib::sequence_export::steps::Looped;
 
 // Stores one waveform cycle as three copies looping over the middle one. Players then get lead-in and lead-out points
 // around the loop.
 void SetCycle(sf2::Sample& out, const std::vector<int16_t>& cycle);
 
-// Repeats the loop of `s` after the end of its data until the loop lasts kMinLoop points or more. The loop has to end
-// at the end of the data and can't be empty.
-void LengthenLoop(sf2::Sample& s);
-
-// Adds kLoopGuard points after the data of `s` that repeat the start of its loop. The loop has to end at the end of the
-// data and can't be empty.
-void AddLoopGuard(sf2::Sample& s);
+using ntdlib::sequence_export::steps::AddLoopGuard;
+using ntdlib::sequence_export::steps::LengthenLoop;
 
 // Returns a sample named `name` of the `count` signed 8-bit points at `points` in `rom`. The sample plays at `rate`
 // hertz on key `root`. With `loops`, its loop runs from point `loop_start` to the last point, lengthened by
@@ -125,21 +118,10 @@ sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t
 // Returns a name made of `kind` and `address` in 8 hex digits, such as "Sample 08123456".
 std::string AddressName(const char* kind, uint32_t address);
 
-// Returns a preset with one zone. The zone names instrument `instrument`.
-sf2::Preset MakePreset(const std::string& name, uint16_t bank, uint16_t program, int instrument);
-
-// Returns the instrument that a preset from MakePreset() names.
-int PresetInstrument(const sf2::Preset& preset);
-
-// Returns an instrument named `name` that contains a global zone and then `zones`. Every instrument of the GBA
-// conversions comes from here. The global zone contains seqlib's kGlobalZoneModulators. Those modulators turn the
-// default velocity-to-filter modulators off, give the pitch wheel its full range and give CC10 the pan range that most
-// synthesizers give it. SoundFont 2.04's default modulator gives the pitch wheel 127/128 of the range that RPN 0 sets.
-// FluidSynth follows it. Without the set, a bend of 34 semitones plays 27 cents flat. The specification's default
-// modulator from CC10 to pan has an amount of 1000. FluidSynth and BASSMIDI play it at 500. With the set, a player that
-// follows the specification pans the same way. A zone's modulator takes the place of the default modulator with the
-// same sources, destination and transform. A local zone's modulator takes the place of the same one in the global zone.
-sf2::Instrument MakeInstrument(const std::string& name, std::vector<sf2::Zone> zones = {});
+// The presets and instruments that every GBA conversion builds (ntdlib's steps).
+using ntdlib::sequence_export::steps::MakeInstrument;
+using ntdlib::sequence_export::steps::MakePreset;
+using ntdlib::sequence_export::steps::PresetInstrument;
 
 // A SoundFont as the GBA conversions write it. Its INFO list contains the name, the program and then the comment. A
 // sample without a loop gets the whole sample as its loop, and the presets are listed by bank and program.

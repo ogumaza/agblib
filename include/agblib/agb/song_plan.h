@@ -4,12 +4,17 @@
 
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <vector>
 
+#include "ntdlib/sequence_export/steps/pass_comparison.h"
+
 namespace agblib::agb
 {
+
+// The pass that the marked loop starts at, and the comparison of the first two passes.
+using ntdlib::sequence_export::steps::LoopStart;
+using ntdlib::sequence_export::steps::PassComparison;
 
 // The most times as long as the longest of its tracks' loops that a song's loop can be.
 constexpr uint64_t kMaxLoopFactor = 8;
@@ -45,57 +50,11 @@ struct SongPlan
 // be heard, and a player would show the silence as part of the song.
 constexpr double kMaxSilentEndSeconds = 10.0;
 
-// The pass through a song's loop that the marked loop starts at.
-enum class LoopStart
-{
-    kFirstPass,
-    kSecondPass, // the song plays the first pass before the marked loop
-};
-
 // Plans a conversion from the layouts of a song's tracks: looping songs play `loops` passes; other songs run until the
 // last track ends. Tracks can have different loop points and lengths. The overall loop starts once all looping tracks
 // have entered their loops and all other tracks have played their last command. It ends when all looping tracks return
 // to their loop starts, subject to the length limit in LoopLength(). `start_pass` is the pass through the loop that the
 // marked loop starts at.
 SongPlan PlanSong(const std::vector<TrackLayout>& tracks, int loops, LoopStart start_pass);
-
-// Collects the notes that start in a song's first two passes through its loop, to tell whether a player that loops on
-// the markers can repeat the first. A driver can keep a setting, such as a pan, a level, a program or the tempo, from
-// the loop's end into the next pass. The first pass comes from the song's start, and then plays unlike the later ones.
-// The marked loop then starts at the second pass.
-class PassComparison
-{
-public:
-    // The first pass runs from `start` for `length` of the driver's units of time, and the second for another `length`.
-    PassComparison(uint64_t start, uint64_t length);
-
-    // Adds a note that starts at `on` on channel or track `channel`, with its key and the settings it starts with, in
-    // whatever form the driver has them. A note that starts outside the two passes is left out.
-    void Add(uint64_t on, int channel, int key, std::vector<double> settings);
-
-    // Returns true if the two passes start the same notes at the same times from their starts, with the same settings.
-    bool Alike() const;
-
-    // Returns true if the two passes start the same notes at the same times from their starts. Their settings may
-    // differ by `tolerance` at most. Notes that start at the same time on the same channel with the same key are
-    // compared in the order they were added.
-    bool Alike(double tolerance) const;
-
-private:
-    struct Start
-    {
-        bool operator<(const Start& other) const;
-        bool operator==(const Start& other) const;
-
-        uint64_t at = 0;
-        int channel = 0;
-        int key = 0;
-        std::vector<double> settings;
-    };
-
-    uint64_t start_;
-    uint64_t length_;
-    std::array<std::vector<Start>, 2> passes_;
-};
 
 } // namespace agblib::agb

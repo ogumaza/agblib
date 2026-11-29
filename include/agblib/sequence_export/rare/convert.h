@@ -31,6 +31,11 @@ constexpr int kUnderWater = 1;
 // above water and the one under water.
 std::vector<SongVersion> TuneVersions(const DriverInfo& info, int song);
 
+// Returns the gain in centibels at which a SoundFont player plays a tune's MIDI file and SoundFont against the driver:
+// -30.10 cB. The mixer is mono, and the notes play at the centre pan with their levels in CC7, CC11 and their
+// velocities (agb::CentredReferenceGain()).
+double ReferenceGain();
+
 // Works out a tune's length, loop and tracks the way ConvertSong() does, without writing anything.
 SongReport InspectSong(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings);
 

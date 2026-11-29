@@ -24,6 +24,8 @@
 namespace agblib::krawall
 {
 
+using ntdlib::krawall::ModuleSong;
+
 // The buffers that the stand-in for getDmaAddress() hands the worker, left and right.
 constexpr uint32_t kGameLeftBuffer = 0x02030000;
 constexpr uint32_t kGameRightBuffer = 0x02031000;

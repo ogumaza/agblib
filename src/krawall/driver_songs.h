@@ -398,7 +398,7 @@ std::vector<ModuleSong> ReadPlayTable(const Rom& rom, DriverInfo& info)
 
         // The song counts for a module with markers alone. Without them, every song starts at the first order.
         ModuleInfo header;
-        const bool markers = ReadModule(rom, info.build, module, header) && SongsInModule(header) > 0;
+        const bool markers = ReadModule(rom.View(), info.build, module, header) && SongsInModule(header) > 0;
         const ModuleSong piece{module, markers ? song : -1, false, mode};
         if (std::find(entries.begin(), entries.end(), piece) == entries.end())
         {
@@ -474,7 +474,7 @@ void ListUnplayedModules(const Rom& rom, DriverInfo& info, const std::vector<uin
         }
 
         ModuleInfo module;
-        const int songs = ReadModule(rom, info.build, at, module) ? SongsInModule(module) : 0;
+        const int songs = ReadModule(rom.View(), info.build, at, module) ? SongsInModule(module) : 0;
         const auto this_module = [at](const std::pair<uint32_t, int>& p)
         {
             return p.first == at;

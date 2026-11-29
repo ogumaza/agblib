@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 1.5.0 LANGUAGES C CXX)
+project(agblib VERSION 2.0.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -20,7 +20,8 @@ if (AGBLIB_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # ntdlib, and xsflib and seqlib with it. A project that uses agblib adds them first. A build of agblib alone adds the
-# copies in externals/ntdlib, or finds installed ones. With AGBLIB_INSTALL, the copies are installed too.
+# copies in externals/ntdlib, or finds installed ones. With AGBLIB_INSTALL, the copies are installed too. The
+# conversions require ntdlib's shared steps of a conversion (NTDLIB_EXPORT_STEPS).
 if (NOT TARGET ntdlib::common)
     if (EXISTS ${PROJECT_SOURCE_DIR}/externals/ntdlib/CMakeLists.txt)
         if (NOT TARGET xsflib::common)
@@ -29,16 +30,23 @@ if (NOT TARGET ntdlib::common)
             add_subdirectory(externals/ntdlib/externals/xsflib)
         endif()
         set(NTDLIB_INSTALL ${AGBLIB_INSTALL})
+        if (AGBLIB_SEQUENCE_EXPORT)
+            set(NTDLIB_EXPORT_STEPS ON)
+        endif()
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 7.0 REQUIRED)
+        find_package(ntdlib 8.0 REQUIRED)
     endif()
 endif()
 
 # seqlib, for the conversions. A build of agblib alone takes the copy that xsflib adds from its submodule, or finds an
 # installed seqlib.
 if (AGBLIB_SEQUENCE_EXPORT AND NOT TARGET seqlib::seqlib)
-    find_package(seqlib 1.5 REQUIRED)
+    find_package(seqlib 2.0 REQUIRED)
+endif()
+if (AGBLIB_SEQUENCE_EXPORT AND NOT TARGET ntdlib::sequence_export_steps)
+    message(FATAL_ERROR "agblib's conversions require ntdlib's shared steps of a conversion. "
+                        "Set NTDLIB_EXPORT_STEPS ON before adding ntdlib.")
 endif()
 
 if (AGBLIB_TESTS)
@@ -151,20 +159,12 @@ xsflib_add_project_test(agblib quintet_layout agblib::quintet)
 xsflib_add_project_library(agblib quintet_player src/quintet/archive_player.cpp)
 target_link_libraries(agblib_quintet_player PUBLIC agblib::quintet agblib::agb_apu)
 
-# Krawall, the GBA's player of XM and S3M modules: detection of its builds, the modules' patterns, their commands, the
-# cut and join of a ROM, the instruments and samples, and the model of the player and its mixer.
-xsflib_add_project_library(agblib krawall src/krawall/commands.cpp src/krawall/driver.cpp src/krawall/driver_modules.cpp
-                           src/krawall/instruments.cpp src/krawall/layout.cpp src/krawall/player.cpp
-                           src/krawall/player_rows.cpp src/krawall/player_channels.cpp src/krawall/player_effects.cpp
-                           src/krawall/player_mixer.cpp src/krawall/player_records.cpp src/krawall/player_v1.cpp
-                           src/krawall/song.cpp src/krawall/unpack.cpp)
-target_link_libraries(agblib_krawall PUBLIC agblib::agb ntdlib::commands)
-# The detection and the module format build as one translation unit, and so do the parts of the player's main file.
-# Each group builds in the order of the list. Their functions then compile as before.
-set_target_properties(agblib_krawall PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
-set_source_files_properties(src/krawall/driver.cpp src/krawall/driver_modules.cpp PROPERTIES UNITY_GROUP krawall_driver)
-set_source_files_properties(src/krawall/player.cpp src/krawall/player_rows.cpp src/krawall/player_channels.cpp
-                            PROPERTIES UNITY_GROUP krawall_player)
+# Krawall, the GBA's player of XM and S3M modules: detection of its builds in a ROM, the cut and join of a ROM, the
+# readers of the ROM's modules, instruments and samples, and the GBA's output of ntdlib's player and mixer.
+xsflib_add_project_library(agblib krawall src/krawall/commands.cpp src/krawall/driver.cpp src/krawall/instruments.cpp
+                           src/krawall/layout.cpp src/krawall/player.cpp src/krawall/player_enhanced.cpp
+                           src/krawall/song.cpp)
+target_link_libraries(agblib_krawall PUBLIC agblib::agb ntdlib::krawall)
 xsflib_add_project_test(agblib krawall_layout agblib::krawall)
 
 # Nintendo R&D2's GBA driver: detection, the commands of its revisions and the model of the driver.
@@ -348,15 +348,14 @@ if (AGBLIB_SEQUENCE_EXPORT)
     xsflib_add_project_library(agblib sequence_export_agb
         src/sequence_export/agb/beat_grid.cpp
         src/sequence_export/agb/beat_midi.cpp
-        src/sequence_export/agb/midi.cpp
-        src/sequence_export/agb/module_bars.cpp
         src/sequence_export/agb/module_conversion.cpp
         src/sequence_export/agb/psg.cpp
         src/sequence_export/agb/settings.cpp
         src/sequence_export/agb/sf2.cpp
         src/sequence_export/agb/sfz.cpp
         src/sequence_export/agb/song_banks.cpp)
-    target_link_libraries(agblib_sequence_export_agb PUBLIC seqlib::seqlib agblib::agb PRIVATE ntdlib::common)
+    target_link_libraries(agblib_sequence_export_agb PUBLIC seqlib::seqlib agblib::agb ntdlib::sequence_export_steps
+                          PRIVATE ntdlib::common)
     xsflib_add_project_library(agblib sequence_export_mp2k
         src/sequence_export/mp2k/convert.cpp
         src/sequence_export/mp2k/soundfont.cpp)
@@ -380,7 +379,8 @@ if (AGBLIB_SEQUENCE_EXPORT)
         src/sequence_export/krawall/convert.cpp
         src/sequence_export/krawall/performance.cpp
         src/sequence_export/krawall/soundfont.cpp)
-    target_link_libraries(agblib_sequence_export_krawall PUBLIC agblib::sequence_export_agb agblib::krawall)
+    target_link_libraries(agblib_sequence_export_krawall PUBLIC agblib::sequence_export_agb agblib::krawall
+                          ntdlib::sequence_export_krawall)
     xsflib_add_project_library(agblib sequence_export_rd2
         src/sequence_export/rd2/convert.cpp
         src/sequence_export/rd2/performance.cpp

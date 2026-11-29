@@ -5,9 +5,9 @@ sound hardware, the sound drivers of fourteen families of games with a model of 
 their songs to MIDI, SoundFont 2 and SFZ files.
 
 agblib builds on ntdlib, a library for the formats and hardware of Nintendo's consoles, and through it on xsflib and
-seqlib. It uses ntdlib's ARM interpreter, its common form of a sequence's commands, its wave helpers and its rules for
-cutting sound data into pieces for an editor. agblib's modules are static libraries. A project links the modules it
-uses.
+seqlib. It uses ntdlib's ARM interpreter, its common form of a sequence's commands, its wave helpers, its rules for
+cutting sound data into pieces for an editor, its model of Krawall and the steps that several drivers' conversions
+share. agblib's modules are static libraries. A project links the modules it uses.
 
 Each driver has a module named after it, with a player of its songs on the models (`agblib::<driver>_player`), a
 copy of the game's driver that runs on the ARM interpreter as the reference for the model (`agblib::<driver>_game`),
@@ -25,7 +25,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::rare_player` | A player of the tunes of Rare's driver on the models of the driver and the sound hardware (`agblib::rare` and `agblib::agb_apu`), a frame at a time, with snapshots, mutes and meters of the tracks, and an enhanced mixing mode |
 | `agblib::quintet` | Quintet's GBA sound driver: its detection in a ROM, the songs' commands and instruments, the decoder and the encoder of its channel commands in the form of `ntdlib::commands`, the cut and the join of a ROM's songs for an editor, and a model of the driver's play routine and its writes to the sound registers |
 | `agblib::quintet_player` | A player of the songs of Quintet's driver on the models of the driver and the sound hardware (`agblib::quintet` and `agblib::agb_apu`), a frame at a time, with snapshots, mutes and meters of the tracks, and an enhanced mixing mode |
-| `agblib::krawall` | Krawall, a player of XM and S3M modules for the GBA: the detection of its builds in a ROM, the modules' patterns, the decoder and the encoder of their commands, the cut and the join of a ROM for an editor, the instruments and samples, and a model of the player and its mixer |
+| `agblib::krawall` | Krawall, a player of XM and S3M modules for the GBA, in a ROM: the detection of its builds, the readers of the ROM's modules, instruments and samples, the cut and the join of a ROM for an editor, and the GBA's output of the player and the mixer in `ntdlib::krawall` |
 | `agblib::krawall_player` | A player of a ROM's modules on the models of Krawall and the sound hardware (`agblib::krawall` and `agblib::agb_apu`), a frame at a time, with snapshots, mutes and meters of the tracks, and an enhanced mixing mode |
 | `agblib::rd2` | Nintendo R&D2's GBA sound driver, the one of The Legend of Zelda: A Link to the Past & Four Swords and the Super Mario Advance games: its detection in a ROM, the reader of its songs, and a model of its sequencer and its mixer. The model mixes the sample voices point for point as each revision of the driver does, with its echo, and makes the driver's stores to the PSG's registers. An enhanced mixing mode mixes the same voices and echo in floating point at about 48,022 Hz, through the band-limited interpolator. `agblib/rd2/commands.h` decodes and encodes a sequence's commands, and `agblib/rd2/layout.h` cuts a ROM's sequences into pieces for an editor and lays them out again |
 | `agblib::rd2_player` | A player of the songs of R&D2's driver on the models of the driver and the sound hardware (`agblib::rd2` and `agblib::agb_apu`), a frame at a time, with frames without samples, snapshots, mutes and solos of the tracks, meters of the tracks and the output, and the enhanced mixing mode. `agblib/rd2/archive_source.h` gives xsflib's archive mode its steps |
@@ -58,12 +58,12 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::frontline_mod_game` | A game's copy of Frontline Studios' MOD player and its mixer, run on `agblib::agb_system`: the game's set-up of the mixer, its start of a module at an order, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::frontline_xm_game` | A game's copy of Frontline Studios' XM-like player and its mixer, run on `agblib::agb_system`: the game's set-up, its calls that start a song, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::engine_software_game` | A game's copy of Engine Software's driver and its sound manager, run on `agblib::agb_system`: the manager's set-up, its start of a song or a jingle, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the driver |
-| `agblib::sequence_export_agb` | What the conversions of the GBA's drivers share: the settings of a conversion and the names of its files, the SoundFont and MIDI writers on seqlib, the SFZ files made from a song's SoundFont, the banks of a song's programs, the stages that the conversions of modules share, the events of a performance for an editor, and the Game Boy PSG's voices and samples. It links `agblib::agb` |
+| `agblib::sequence_export_agb` | What the conversions of the GBA's drivers share: the settings of a conversion and the names of its files, the SoundFont and MIDI writers on seqlib, the SFZ files made from a song's SoundFont, the banks of a song's programs, the stages that the conversions of modules share, the events of a performance for an editor, and the Game Boy PSG's voices and samples. It links `agblib::agb` and `ntdlib::sequence_export_steps` |
 | `agblib::sequence_export_mp2k` | Conversion of MP2K's songs to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::mp2k` |
 | `agblib::sequence_export_konami` | Conversion of the songs of Konami's driver to MIDI and SoundFont 2 files, and in memory to SFZ files too. It links `agblib::sequence_export_agb` and `agblib::konami` |
 | `agblib::sequence_export_rare` | Conversion of the tunes of Rare's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::rare` |
 | `agblib::sequence_export_quintet` | Conversion of the songs of Quintet's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::quintet` |
-| `agblib::sequence_export_krawall` | Conversion of Krawall's modules to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::krawall` |
+| `agblib::sequence_export_krawall` | Conversion of a ROM's Krawall modules to MIDI and SoundFont 2 files, on the GBA's mixer. It links `agblib::sequence_export_agb`, `agblib::krawall` and `ntdlib::sequence_export_krawall` |
 | `agblib::sequence_export_rd2` | Conversion of the songs of Nintendo R&D2's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::rd2` |
 | `agblib::sequence_export_brownie` | Conversion of the sounds of Brownie Brown's driver to MIDI and SoundFont 2 files, and the record of a sound's performance: its stretches, the command behind each note and the changes of its mix. It links `agblib::sequence_export_agb` and `agblib::brownie` |
 | `agblib::sequence_export_ubimilan` | Conversion of the pieces of Ubisoft Milan's driver to MIDI and SoundFont 2 files, and the record of a piece's performance, with the command behind each note. It links `agblib::sequence_export_agb` and `agblib::ubimilan` |
@@ -106,7 +106,7 @@ the same way.
 
 | Option | Default | Effect |
 |---|---|---|
-| `AGBLIB_SEQUENCE_EXPORT` | on when built alone | The `agblib::sequence_export_*` modules, the conversion to MIDI, SoundFont 2 and SFZ. Requires seqlib. |
+| `AGBLIB_SEQUENCE_EXPORT` | on when built alone | The `agblib::sequence_export_*` modules, the conversion to MIDI, SoundFont 2 and SFZ. Requires seqlib, and an ntdlib with `NTDLIB_EXPORT_STEPS`. A build of agblib alone turns that option on. |
 | `AGBLIB_TESTS` | on when built alone | The tests, registered with CTest. |
 | `AGBLIB_INSTALL` | off | Installs the headers, the libraries and the CMake package. A build of agblib alone installs its copies of ntdlib and xsflib too. Requires an installed seqlib. |
 
@@ -131,12 +131,14 @@ From installed copies (`cmake --install build` after configuring each library wi
 xsflib and ntdlib installed first:
 
 ```cmake
-find_package(agblib 1.0 REQUIRED)
+find_package(agblib 2.0 REQUIRED)
 target_link_libraries(my_program PRIVATE agblib::mp2k_player)
 ```
 
-agblib's package finds ntdlib, and seqlib with `AGBLIB_SEQUENCE_EXPORT`. `tests/package` is a project that uses agblib
-in each of these ways, to check the package.
+agblib's package finds ntdlib, and seqlib with `AGBLIB_SEQUENCE_EXPORT`. The conversions require ntdlib's
+`ntdlib::sequence_export_steps`. A project that adds ntdlib itself sets `NTDLIB_EXPORT_STEPS` or
+`NTDLIB_SEQUENCE_EXPORT` before it adds ntdlib, and an installed ntdlib must have been built with one of them.
+`tests/package` is a project that uses agblib in each of these ways, to check the package.
 
 ## Credits
 

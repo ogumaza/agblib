@@ -21,10 +21,6 @@ namespace agblib::krawall
 namespace
 {
 
-// The mixer's rate that the model's rates and ticks are for: the library's default. At that rate, the step of a
-// sample's points is 4 times its frequency, and the sound timer's ticks come from 15 seconds of the mix.
-constexpr int kModelRate = 16384;
-
 // The starts of the version strings that the library's builds contain.
 constexpr const char* kVersionTexts[] = {"$Id: Krawall", "$Id: player.c"};
 
@@ -502,7 +498,7 @@ std::vector<uint32_t> ScanModules(const Rom& rom, Build build)
         }
 
         ModuleInfo module;
-        if (ReadModule(rom, build, at, module))
+        if (ReadModule(rom.View(), build, at, module))
         {
             found.push_back(at);
         }
@@ -606,16 +602,18 @@ bool ReadMixRate(const Rom& rom, const BuildCode& code, DriverInfo& info, std::s
         return false;
     }
 
-    info.mix_rate = int((1u << 24) / (0x10000 - reload));
+    info.mix_rate = double((1u << 24) / (0x10000 - reload));
     const int shift =
         code.frame_shift_index >= 0 ? (rom.U16(frame + 2 * uint32_t(code.frame_shift_index)) >> 6) & 0x1F : 1;
     info.frame_samples = (rom.U16(frame + 2 * uint32_t(code.frame_index)) & 0xFF) << shift;
-    if (info.mix_rate != kModelRate)
+    // The model's rates and ticks are for the library's mix rate. At that rate, the step of a sample's points is 4
+    // times its frequency, and the sound timer's ticks come from 15 seconds of the mix.
+    if (info.mix_rate != ntdlib::krawall::kLibraryMixRate)
     {
-        info.warnings.push_back("the mixer runs at " + std::to_string(info.mix_rate) +
+        info.warnings.push_back("the mixer runs at " + std::to_string(int(info.mix_rate)) +
                                 " Hz, but the model plays notes "
                                 "and ticks as the library does at " +
-                                std::to_string(kModelRate) + " Hz");
+                                std::to_string(ntdlib::krawall::kLibraryMixRate) + " Hz");
     }
 
     return true;
@@ -714,7 +712,7 @@ uint32_t ListModules(const Rom& rom, const DriverOverrides& overrides, DriverInf
         {
             const uint32_t at = rom.U32(table + 4 * uint32_t(i));
             ModuleInfo module;
-            if (!ReadModule(rom, info.build, at, module))
+            if (!ReadModule(rom.View(), info.build, at, module))
             {
                 if (overrides.module_count > 0)
                 {
@@ -770,7 +768,7 @@ void LogDetection(const Rom& rom, uint32_t table, DriverInfo& info)
                   Hex(info.samples).c_str(), info.instruments ? Hex(info.instruments).c_str() : "in each module");
     info.log.push_back(text);
     std::snprintf(text, sizeof text, "mixer: %d Hz, %d samples a frame, %s, quality %u, master volume 0x%X",
-                  info.mix_rate, info.frame_samples, info.stereo ? "stereo" : "mono", unsigned(info.quality),
+                  int(info.mix_rate), info.frame_samples, info.stereo ? "stereo" : "mono", unsigned(info.quality),
                   unsigned(info.master_volume));
     info.log.push_back(text);
 
@@ -871,26 +869,6 @@ bool DetectDriver(const Rom& rom, const DriverOverrides& overrides, DriverInfo& 
     ListSongs(rom, info);
 
     return true;
-}
-
-int SongsInModule(const ModuleInfo& module)
-{
-    int songs = 0;
-    bool markers = false;
-    bool in_song = false;
-    for (int i = 0; i < module.order_count; i++)
-    {
-        const uint8_t o = module.orders[size_t(i)];
-        markers = markers || o == kOrderSkip;
-        if (o < kOrderSkip && !in_song)
-        {
-            songs++;
-        }
-
-        in_song = o < kOrderSkip;
-    }
-
-    return markers ? std::min(songs, int(module.song_starts.size())) : 0;
 }
 
 } // namespace agblib::krawall

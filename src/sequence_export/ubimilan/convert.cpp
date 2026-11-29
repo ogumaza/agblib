@@ -41,12 +41,18 @@ using agblib::agb::RegisterWrite;
 using agblib::sequence_export::agb::BeatGrid;
 using agblib::sequence_export::agb::BeatTicks;
 using agblib::sequence_export::agb::BendRangeFor;
+using agblib::sequence_export::agb::CentredLevel;
 using agblib::sequence_export::agb::ChannelWriter;
 using agblib::sequence_export::agb::FramePlan;
+using agblib::sequence_export::agb::FullLevelsWarning;
 using agblib::sequence_export::agb::kBeatQuarterTicks;
 using agblib::sequence_export::agb::KeyHz;
+using agblib::sequence_export::agb::kFifoLevel;
 using agblib::sequence_export::agb::kPsgLevelPerVolume;
 using agblib::sequence_export::agb::kSmallBend;
+using agblib::sequence_export::agb::LevelLaw;
+using agblib::sequence_export::agb::LevelLawOf;
+using agblib::sequence_export::agb::LevelTally;
 using agblib::sequence_export::agb::MidiFile;
 using agblib::sequence_export::agb::MidiTrack;
 using agblib::sequence_export::agb::PsgFeed;
@@ -58,6 +64,7 @@ using agblib::sequence_export::agb::SongNumber;
 using agblib::sequence_export::agb::SongStem;
 using agblib::sequence_export::agb::SquareHz;
 using agblib::sequence_export::agb::SquareRootValue;
+using agblib::sequence_export::agb::TrackLevels;
 using agblib::sequence_export::agb::WaveKeyOffset;
 using agblib::sequence_export::agb::WaveShare;
 using agblib::sequence_export::agb::WriteBeatConductor;
@@ -289,11 +296,10 @@ const char* TrackName(int t)
     return t == kNoiseTrack ? "Noise" : ChannelName(t == kKitTrack ? kKitChannel : t);
 }
 
-// Returns a note's MIDI velocity, or 0 if the driver plays it silently. A kit note's velocity scales its sample, 64 to
-// the whole scale. A square's or the noise's starting volume scales the PSG, and an envelope that rises from 0 is taken
-// at full volume. NR32 plays the wave at 100%, 75%, 50% or 25% (WaveShare()). SquareRootValue() turns the level into
-// the velocity.
-int Velocity(const Note& n)
+// Returns a note's level, or 0 if the driver plays it silently. A kit note's velocity scales its sample, 64 to the
+// whole scale. A square's or the noise's starting volume scales the PSG, and an envelope that rises from 0 is taken at
+// full volume. NR32 plays the wave at 100%, 75%, 50% or 25% (WaveShare()).
+double Level(const Note& n)
 {
     double level = 0;
     if (PlaysKit(n.channel, n.key))
@@ -311,7 +317,20 @@ int Velocity(const Note& n)
         level = (volume ? volume : rises ? 15 : 0) / 15.0;
     }
 
+    return level;
+}
+
+// Returns a note's MIDI velocity for its level `level`, or 0 if the driver plays it silently. SquareRootValue() turns
+// the level into the velocity.
+int VelocityOf(double level)
+{
     return level > 0 ? SquareRootValue(level, 1, 1) : 0;
+}
+
+// Returns a note's MIDI velocity, or 0 if the driver plays it silently (Level()).
+int Velocity(const Note& n)
+{
+    return VelocityOf(Level(n));
 }
 
 // Returns the kit's notes that sound on sequence channel 9, if `track_mask` sets its bit, and adds their keys to
@@ -527,10 +546,13 @@ BeatGrid SongGrid(const Simulation& sim)
 // Writes to `mt` the kit's track. The kit plays `notes`, at least one. The track contains its name, its end at tick
 // `end`, and the notes at the ticks that `ticks` gives them. The kit plays on its MIDI channel in kMidiChannels, in the
 // bank that PresetBank() gives sequence channel 9. At tick 0, the track sets the first note's bank and program. It sets
-// CC7 and CC11 to 127, CC10 to 64, and CC91 and CC93 to 0. The notes' velocities contain their levels. The mixer is
-// mono and adds no reverb or chorus. The kit writes no bends. The track therefore sets no bend range. Unless the loop
-// starts with the song, the kit gives its bank and program again at its first note from tick `loop_start`.
-void WriteKit(MidiTrack& mt, const std::vector<Note>& notes, const BeatTicks& ticks, uint32_t loop_start, uint32_t end)
+// CC7 and CC11 to 127, CC10 to 64, and CC91 and CC93 to 0. The notes' velocities contain their levels, by `law` for a
+// voice at the centre (CentredLevel()). The mixer is mono and adds no reverb or chorus. The kit writes no bends. The
+// track therefore sets no bend range. Unless the loop starts with the song, the kit gives its bank and program again at
+// its first note from tick `loop_start`. Returns the tally of the notes' levels: the level of CentredLevel() is the
+// level of LevelsToControllers.
+LevelTally WriteKit(MidiTrack& mt, const std::vector<Note>& notes, const BeatTicks& ticks, uint32_t loop_start,
+                    uint32_t end, const LevelLaw& law)
 {
     const int c = kKitTrack;
     mt.Name(TrackName(c));
@@ -547,6 +569,7 @@ void WriteKit(MidiTrack& mt, const std::vector<Note>& notes, const BeatTicks& ti
     mt.Control(0, midi_channel, cc::kReverb, 0);
     mt.Control(0, midi_channel, cc::kChorus, 0);
     bool restated = loop_start == 0;
+    LevelTally levels;
     for (const Note& n : notes)
     {
         const uint32_t on = ticks.Channel(c, n.on, end);
@@ -569,16 +592,21 @@ void WriteKit(MidiTrack& mt, const std::vector<Note>& notes, const BeatTicks& ti
             program = n.program;
         }
 
-        mt.NoteOn(on, midi_channel, n.key, Velocity(n));
+        const double level = CentredLevel(law, Level(n));
+        levels.Add(level);
+        mt.NoteOn(on, midi_channel, n.key, VelocityOf(level));
         mt.NoteOff(off, midi_channel, n.key);
     }
+
+    return levels;
 }
 
 // Writes track `t` to `mt`. The track plays a PSG channel. The notes `notes`, at least one, play at full velocity. In
 // each frame, CC11 sets the channel level, and the bend sets the semitones from the note key to the channel frequency.
-// The bend range covers the widest bend. The noise notes play drums at a fixed pitch.
-void WritePsgTrack(MidiTrack& mt, int t, const std::vector<PsgNote>& notes, const BeatTicks& ticks, uint32_t loop_start,
-                   uint32_t end)
+// The bend range covers the widest bend. The noise notes play drums at a fixed pitch. The levels follow `law`. Returns
+// their tally.
+LevelTally WritePsgTrack(MidiTrack& mt, int t, const std::vector<PsgNote>& notes, const BeatTicks& ticks,
+                         uint32_t loop_start, uint32_t end, const LevelLaw& law)
 {
     mt.Name(TrackName(t));
     mt.SetEnd(end);
@@ -602,7 +630,8 @@ void WritePsgTrack(MidiTrack& mt, int t, const std::vector<PsgNote>& notes, cons
         return ticks.Channel(t, frame, end);
     };
 
-    ChannelWriter writer(mt, kMidiChannels[size_t(t)], notes[0].program, {bank, notes[0].program}, range, loop_start);
+    ChannelWriter writer(mt, kMidiChannels[size_t(t)], notes[0].program, {bank, notes[0].program}, range, loop_start,
+                         false, law);
     for (const PsgNote& n : notes)
     {
         const uint32_t on = tick(n.on);
@@ -631,14 +660,17 @@ void WritePsgTrack(MidiTrack& mt, int t, const std::vector<PsgNote>& notes, cons
 
         writer.Note(on, off, std::clamp(n.key, 0, 127));
     }
+
+    return writer.Levels();
 }
 
 // Encodes the MIDI file: a conductor track with the tempo map, then a track for each channel that plays notes: the
 // PSG's three, the kit and the noise. Each event goes on the song's beat, or with `frame_timing`, on the frame the
-// driver plays it in.
+// driver plays it in. The levels follow `law`, and `levels` takes their tally by the MIDI file's tracks.
 std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& about, const FramePlan& plan,
                                 const BeatGrid& grid, bool frame_timing,
-                                const std::array<std::vector<PsgNote>, kTracks>& psg, const std::vector<Note>& kit)
+                                const std::array<std::vector<PsgNote>, kTracks>& psg, const std::vector<Note>& kit,
+                                const LevelLaw& law, TrackLevels& levels)
 {
     const BeatTicks ticks(grid, frame_timing);
     const uint32_t end = ticks.Song(plan.end);
@@ -646,18 +678,19 @@ std::vector<uint8_t> EncodeMidi(const std::string& title, const std::string& abo
     WriteBeatConductor(midi.AddTrack(), title, about, ticks, plan, end);
 
     const uint32_t loop_start = plan.loops ? ticks.Marker(plan.loop_start) : 0;
+    size_t track = 0; // the MIDI file's last track
     for (int t = 0; t < kTracks; t++)
     {
         if (t == kKitTrack)
         {
             if (!kit.empty())
             {
-                WriteKit(midi.AddTrack(), kit, ticks, loop_start, end);
+                levels.Add(++track, WriteKit(midi.AddTrack(), kit, ticks, loop_start, end, law));
             }
         }
         else if (!psg[size_t(t)].empty())
         {
-            WritePsgTrack(midi.AddTrack(), t, psg[size_t(t)], ticks, loop_start, end);
+            levels.Add(++track, WritePsgTrack(midi.AddTrack(), t, psg[size_t(t)], ticks, loop_start, end, law));
         }
     }
 
@@ -744,7 +777,19 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     std::snprintf(about, sizeof about, "%s (%s) music %d%s, resource %d at 0x%08X, converted by %s",
                   rom.Title().c_str(), rom.GameCode().c_str(), song, named.c_str(), info.songs[size_t(song)],
                   unsigned(piece.address), settings.program.c_str());
-    std::vector<uint8_t> midi = EncodeMidi(title, about, sim.plan, grid, settings.frame_timing, tracks.psg, tracks.kit);
+    const LevelLaw law = LevelLawOf(settings, kFifoLevel);
+    TrackLevels levels;
+    std::vector<uint8_t> midi =
+        EncodeMidi(title, about, sim.plan, grid, settings.frame_timing, tracks.psg, tracks.kit, law, levels);
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
+    }
 
     // The song's SoundFont, unless the instruments go in a shared one.
     Sf2File file;
@@ -856,6 +901,11 @@ ConvertedSong ConvertedNotes(const Rom& rom, const DriverInfo& info, int song, c
     }
 
     return converted;
+}
+
+double ReferenceGain()
+{
+    return agblib::sequence_export::agb::CentredReferenceGain();
 }
 
 SongReport InspectSong(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings)

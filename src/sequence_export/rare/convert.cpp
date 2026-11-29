@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -15,6 +17,7 @@
 #include "seqlib/midi/performance.h"
 
 #include "agblib/sequence_export/agb/module_conversion.h"
+#include "agblib/sequence_export/agb/psg.h"
 #include "convert_internal.h"
 #include "convert_notes.h"
 #include "convert_simulation.h"
@@ -38,9 +41,8 @@ std::vector<uint8_t> KeyPressureMuteMessage(int ch)
 }
 
 // Writes a channel's settings at the start: the driver's volume (unless the tune sets one at the start), no pan or
-// effects, the bend range, and the game's music volume, out of 128 as expression. The mixer scales every note by the
-// music volume. Expression can't go above 127. A music volume above 128 plays at 128.
-void WriteChannelSetup(MidiTrack& mt, int ch, int range, int bank, bool volume_at_start, int music_volume)
+// effects, the bend range, and `expression`, the level of the game's music volume from 0 to 1 (Levels).
+void WriteChannelSetup(MidiTrack& mt, int ch, int range, int bank, bool volume_at_start, double expression)
 {
     if (bank)
     {
@@ -53,7 +55,7 @@ void WriteChannelSetup(MidiTrack& mt, int ch, int range, int bank, bool volume_a
     }
 
     mt.Control(0, ch, cc::kPan, 64);
-    mt.Control(0, ch, cc::kExpression, SquareRootValue(std::min(music_volume, 128), 128, 0));
+    mt.Control(0, ch, cc::kExpression, SquareRootValue(expression, 1, 0));
     mt.Control(0, ch, cc::kReverb, 0);
     mt.Control(0, ch, cc::kChorus, 0);
     if (range > 0)
@@ -250,11 +252,68 @@ void WriteBends(const Simulation& sim, const SongPlan& plan, const std::array<Mi
     }
 }
 
-// Returns the MIDI file's bytes: a conductor track, then a track for each of the tune's tracks that plays notes.
+// The levels of a channel's notes in the MIDI file. The mixer is mono, and plays a note on both sides at the product of
+// its velocity, its channel's volume and the game's music volume, out of 128. A note at the centre pan takes that
+// product, by its law (agb::CentredLevel()). The product goes into the music volume's CC11, then the channel's CC7 at
+// each change of volume, then the note's velocity, each up to the full level. The linear law on one channel doubles
+// the product, and a note whose product passes the full level plays at the full level.
+//
+// The volume byte can hold up to 255. Under the linear law, a volume above 127 raises the velocity, as the product
+// gives. Under the sin/cos law, a volume counts at 127 at most: the files keep the velocity alone, and no note passes the
+// full level. Nothing anchors how the console plays such a volume, and no test image holds one.
+class Levels
+{
+public:
+    Levels(int music_volume, const agb::LevelLaw& law) : most_volume_(law.linear ? 255 : 127)
+    {
+        const double music = std::min(music_volume, 128) / 128.0;
+        const double raised = agb::CentredLevel(law, music);
+        expression_ = std::min(raised, 1.0);
+        raise_ = expression_ > 0 ? raised / expression_ : 1;
+    }
+
+    // Returns the level of the music volume in CC11.
+    double Expression() const
+    {
+        return expression_;
+    }
+
+    // Returns the level in CC7 of the driver's volume `volume`, from 0 to 255.
+    double Volume(int volume) const
+    {
+        return std::min(raise_ * volume / 127.0, 1.0);
+    }
+
+    // Returns the level of the velocity of a note at the driver's velocity `velocity` on a channel at the driver's
+    // volume `volume`.
+    double Velocity(int velocity, int volume) const
+    {
+        volume = std::min(volume, most_volume_);
+        const double played = Volume(volume);
+        const double raise = played > 0 ? raise_ * volume / 127.0 / played : 1;
+
+        return std::min(raise * velocity / 127.0, 1.0);
+    }
+
+    // Returns the whole level of the same note: the product of CC11, CC7 and the velocity before each stops at the full
+    // level, the level of LevelsToControllers. The note plays at the full level where it's above 1.
+    double NoteLevel(int velocity, int volume) const
+    {
+        return expression_ * raise_ * std::min(volume, most_volume_) / 127.0 * velocity / 127.0;
+    }
+
+private:
+    int most_volume_ = 127; // the highest volume that counts in a note's level
+    double expression_ = 1; // the level in CC11
+    double raise_ = 1;      // what CC11 leaves of the raise, for CC7 and the velocities
+};
+
+// Returns the MIDI file's bytes: a conductor track, then a track for each of the tune's tracks that plays notes. The
+// levels follow `levels`, and `tallies` takes the notes' levels by the MIDI file's tracks (Levels::NoteLevel()).
 std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& about, const TuneHeader& header,
                                const Simulation& sim, const SongPlan& plan, const std::vector<Note>& notes,
                                const std::vector<MuteChange>& pressures, const std::array<int, kChannels>& range,
-                               int bank, int music_volume)
+                               int bank, const Levels& levels, agb::TrackLevels& tallies)
 {
     MidiFile midi(uint16_t(header.ticks_per_quarter));
     MidiTrack& conductor = midi.AddTrack();
@@ -279,10 +338,13 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
     }
 
     std::vector<MidiTrack*> track(header.track_count, nullptr);
+    std::vector<size_t> place(header.track_count, 0); // each track's place in the MIDI file
+    size_t added = 0;
     for (uint32_t t = 0; t < header.track_count; t++)
     {
         if (plays[t])
         {
+            place[t] = ++added;
             track[t] = &midi.AddTrack();
             track[t]->Name(seqlib::midi::DefaultTrackName(int(t)));
             track[t]->SetEnd(uint32_t(plan.end));
@@ -298,6 +360,7 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
     // The tempo goes in the conductor track, at the GBA's speed, on the ticks that TempoChanges() gives. Program
     // changes and volume go in the track that gave them, if it's in the file, or else in the channel's track.
     std::array<bool, kChannels> volume_at_start = {};
+    std::array<std::map<uint64_t, int>, kChannels> volumes;
     std::vector<ProgramChange> programs;
     uint64_t tempo_tick = 0;
     for (const Action& a : sim.actions)
@@ -326,8 +389,9 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
         case Action::kVolume:
             if (mt)
             {
-                mt->Control(uint32_t(a.tick), a.channel, cc::kVolume, SquareRootValue(a.a, 127, 0));
+                mt->Control(uint32_t(a.tick), a.channel, cc::kVolume, SquareRootValue(levels.Volume(a.a), 1, 0));
                 volume_at_start[a.channel] = volume_at_start[a.channel] || a.tick == 0;
+                volumes[a.channel][a.tick] = a.a;
             }
             break;
 
@@ -341,7 +405,7 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
         if (home[size_t(ch)])
         {
             WriteChannelSetup(*home[size_t(ch)], ch, range[size_t(ch)], bank, volume_at_start[size_t(ch)],
-                              music_volume);
+                              levels.Expression());
         }
     }
 
@@ -372,11 +436,27 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
         home[size_t(m.channel)]->KeyPressure(uint32_t(m.tick), m.channel, m.key, m.muted ? 127 : 0);
     }
 
+    // A note takes the volume that its channel has at its note on: 127 before the first change. Its level counts at the
+    // loudest volume that the channel takes while it sounds: CC7 stops at the full level where a later change raises
+    // the volume past what the velocity left room for.
     for (const Note& n : ordered)
     {
+        const std::map<uint64_t, int>& changes = volumes[size_t(n.channel)];
+        const auto change = changes.upper_bound(n.on);
+        const int volume = change == changes.begin() ? 127 : std::prev(change)->second;
+        int loudest = volume;
+        for (auto later = change; later != changes.end() && later->first < n.off; ++later)
+        {
+            loudest = std::max(loudest, later->second);
+        }
+
         MidiTrack& mt = *track[size_t(n.track)];
-        mt.NoteOn(uint32_t(n.on), n.channel, n.key, SquareRootValue(n.velocity, 127, 1), n.before_programs);
+        mt.NoteOn(uint32_t(n.on), n.channel, n.key, SquareRootValue(levels.Velocity(n.velocity, volume), 1, 1),
+                  n.before_programs);
         mt.NoteOff(uint32_t(n.off), n.channel, n.key);
+        agb::LevelTally level;
+        level.Add(levels.NoteLevel(n.velocity, loudest));
+        tallies.Add(place[size_t(n.track)], level);
     }
 
     return midi.Encode();
@@ -465,8 +545,21 @@ void WriteTune(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
         file.SetTitle(title);
     }
 
-    std::vector<uint8_t> midi = MidiBytes(title, about, header, sim, plan, notes, pressures, BendRanges(rom, sim), bank,
-                                          MusicVolume(info, song));
+    const agb::LevelLaw law = agb::LevelLawOf(settings, agb::kFifoLevel);
+    const Levels levels(MusicVolume(info, song), law);
+    agb::TrackLevels tallies;
+    std::vector<uint8_t> midi =
+        MidiBytes(title, about, header, sim, plan, notes, pressures, BendRanges(rom, sim), bank, levels, tallies);
+    if (tallies.full > 0)
+    {
+        report.warnings.push_back(agb::FullLevelsWarning(tallies.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(tallies.highest);
+    }
+
     report.ok = agb::WriteModuleFiles(stem, std::move(midi), shared ? nullptr : &file, report,
                                       files ? &files->midi : nullptr, files ? &files->sf2 : nullptr);
 }
@@ -603,6 +696,11 @@ std::vector<SongVersion> TuneVersions(const DriverInfo& info, int song)
     }
 
     return {SongVersion(), {"under water", "_underwater"}};
+}
+
+double ReferenceGain()
+{
+    return agb::CentredReferenceGain();
 }
 
 SongReport InspectSong(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings)

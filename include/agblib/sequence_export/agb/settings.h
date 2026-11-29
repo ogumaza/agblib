@@ -22,6 +22,8 @@ struct ConvertSettings
     bool voice_channels = false;      // a MIDI channel for each of the driver's sound channels, where it can
     bool psg_exclusive = false;       // an exclusive class for each PSG channel on the slow releases (MP2K)
     bool frame_timing = false;        // each event on the frame the driver plays it in, rather than on the beat
+    bool linear_pans = false; // levels for a mixer that pans linearly, such as the DS's sound unit (LevelLawOf())
+    int linear_channels = 1;  // with `linear_pans`, the mixer's channels that play each voice together: 1 or 2
     int version = 0;                  // the version of the song to convert: an index into Music::Versions()
     std::string out_dir = ".";
     std::string base_name = "song";
@@ -48,6 +50,11 @@ struct SongReport
     double bpm = 0;
     std::string midi_path, sf2_path;
     std::vector<std::string> warnings;
+
+    // With `linear_pans`, the highest level of each track of the MIDI file, by the track's place in the file, against
+    // the full level of LevelLawOf() (ntdlib's ConversionOf::track_levels). A track above 1 is louder than one channel
+    // of the mixer plays.
+    std::vector<double> track_levels;
 };
 
 // Makes a single filename component valid on Windows as well as macOS and Linux. Keeps UTF-8 characters intact.

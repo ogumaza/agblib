@@ -17,7 +17,8 @@
 // The driver's code differs from game to game in its limits, its effects and its interrupts. A table of builds gives
 // each game's facts. Detection finds the mixer's channel handler by its code, names the build from the game's code and
 // checks the build's routines by their first instructions. It reads the bank's address from the game's call of the
-// bank's load.
+// bank's load. A GSF set's trim zeroes that call where the set's stub makes the bank's load itself. The build's table
+// then gives the address.
 
 #pragma once
 
@@ -34,11 +35,10 @@ using agblib::agb::Rom;
 
 // The bank's header.
 constexpr uint32_t kBankKind = 0;        // 0x21: not read by the driver
-constexpr uint32_t kBankVersion = 1;     // 1
+constexpr uint32_t kBankVersion = 1;     // 1: not read by the driver
 constexpr uint32_t kBankInstruments = 2; // the count of instruments
 constexpr uint32_t kBankSongs = 3;       // the count of songs
 constexpr uint32_t kBankSongTable = 4;   // a word for each song: the song's offset from the bank
-constexpr uint8_t kBankVersionOne = 1;
 
 // An instrument's record. Its samples follow it, signed 8-bit. The next record starts at the record plus
 // (length + kInstrumentSamples + 3) & ~3.
@@ -133,6 +133,10 @@ constexpr int kFractionBits = 16;
 constexpr uint32_t kRecordSize = 0x4C;
 constexpr int kMaxRecords = 10;
 
+// The mixer's state: the clip table's centre entry, which the mixer reads at a sum of 0, and the clip table.
+constexpr uint32_t kMixerClipCentre = 0x08;
+constexpr uint32_t kMixerClipTable = 0x14;
+
 // The routines of a build that a stub or a check calls. Addresses of Thumb code have bit 0 clear.
 struct Routines
 {
@@ -184,11 +188,25 @@ constexpr uint32_t kManagerFlag = 0x19; // 1 after the set-up
 // How the game starts a song: a ramp of the music volume from 0 over `frames` frames, or a jingle that plays once.
 // `one_pass` marks a song that the driver loops and the game always ends within its first pass. Its conversion ends
 // where the driver would start the second pass.
+//
+// The driver's play of a song sets up the song's channels for most of a frame. `step_in_start` marks a song whose
+// caller starts it shortly before the vertical count. The manager's routine of the vertical count then runs during the
+// play and takes a step of the ramp before the song's first mix. The play hasn't set the song's flags yet. The mix of
+// that frame has none of the song. Without the mark, the play ends before the next vertical count.
+//
+// `frame_in_start` marks a start whose frame with none of the song plays the clip table's old centre entry. The game's
+// allocator gives every clip table the same address. The first play after the set-up stores the centre of a table for
+// more channels than the init's, then builds the table over the old one from the top down. A mix before the build
+// reaches the centre reads the old table's entry there: 127 in B33E, a frame at full scale. The manager's busy flag
+// then skips the next vertical count, and the song's first mix comes a frame later. A later start finds a table of
+// its size, and its frame with none of the song is 0.
 struct SongStart
 {
     bool jingle = false;
     uint32_t frames = 0;
     bool one_pass = false;
+    bool step_in_start = false;
+    bool frame_in_start = false;
 };
 
 // The facts of a build of the driver in one game. A game's build is named by its code.
@@ -201,6 +219,7 @@ struct Build
     Routines routines;
     Manager manager;
     uint32_t mixer_state = 0; // IWRAM: the mixer's state
+    uint32_t clip_table = 0;  // IWRAM: the clip table, at the same address for every count of channels
     uint32_t channels = 0;    // IWRAM: the channels' records
     uint32_t sequencer = 0;   // IWRAM: the sequencer's state
     uint32_t sine = 0;        // kSinePoints signed halfwords: the vibrato's and the tremolo's wave
@@ -213,6 +232,7 @@ struct Build
     uint32_t gain = 0; // the clip table's gain that the game passes
     uint32_t effect_channels = 0;
     uint32_t effect_table = 0;
+    uint32_t bank = 0;             // the song bank that the game's set-up loads
     uint32_t music_channels = 0;   // the most music channels of the build
     uint16_t waitcnt = 0;          // WAITCNT as the game sets it
     uint16_t dispstat = 0;         // DISPSTAT: the vertical count's line in the high byte, and its interrupt
@@ -264,12 +284,14 @@ struct DriverInfo
 };
 
 // A step of the game's code that sets up the driver or starts a song: a call of a Thumb routine with up to four
-// arguments, or a store of `size` bytes (1, 2 or 4) of `values[0]` at `address`.
+// arguments, or a store of `size` bytes (1, 2 or 4) of `values[0]` at `address`. A step with `later_start` runs only
+// at a start after the game's first music since power-on (xsflib/player/power_on.h).
 struct GameStep
 {
     uint32_t address = 0;         // the routine, with bit 0 set, or the address of the store
     std::vector<uint32_t> values; // the call's arguments, or the store's value
     int size = 0;                 // 0 for a call
+    bool later_start = false;
 };
 
 // Returns the game's set-up of its sound manager and of the driver, with the manager's object at
@@ -279,8 +301,16 @@ struct GameStep
 std::vector<GameStep> SetUpSteps(const DriverInfo& info);
 
 // Returns the game's start of song `song` of `info.songs`: the manager's start with its ramp of the music volume up
-// from 0, or for a jingle the manager's music volume, then the manager's jingle. A jingle plays the song once.
+// from 0, or for a jingle the manager's music volume, then the manager's jingle. A jingle plays the song once. Every
+// start begins with the store of the clip table's centre for the song's channels. The play makes the same store before
+// any mix. A store of 0 at that centre follows, marked `later_start`: a later start finds a built table there
+// (kPowerOnClick in known_bugs.h). A start with `frame_in_start` then runs the manager's routine of the vertical count
+// before the manager's start, and a start with `step_in_start` ends with the manager's step of the ramp.
 std::vector<GameStep> StartSteps(const DriverInfo& info, int song);
+
+// Returns the clip table's entries for `music_channels` music channels, as the table's build (0x08001660) sizes it: 256
+// a channel, 512 at least.
+uint32_t ClipTableSize(uint32_t music_channels);
 
 // Returns the samples a frame, and the step's factor, for the rate that the init stores, as its code sets them: 96 at
 // 5,734 Hz, 176 at 10,512 Hz and 224 at 13,378 Hz. Another rate leaves them as they were: the returns are then 0.
@@ -302,12 +332,16 @@ uint32_t PitchRate(const Rom& rom, const Build& build, int32_t index);
 // Returns the mixer's step at `index`: the rate times the step's factor, over 256, in 16.16 points a sample.
 uint32_t PitchStep(const Rom& rom, const DriverInfo& info, int32_t index);
 
+// Returns the bank's address: the one that every call of the build's bank load in `rom` passes, or the build's bank
+// where no call names one, as in a GSF set whose stub makes the bank's load itself.
+uint32_t BankAddress(const Rom& rom, const Build& build);
+
 // Finds the driver in `rom`. Returns false and leaves `error` empty if the game shows no sign of the driver. Returns
 // false and sets `error` if the driver is there but its build isn't supported, or the bank or a song can't be read.
 bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error);
 
 // Reads the bank at `address`: its header, its instruments and its songs, with each pattern. Returns false and sets
-// `error` where a record leaves the cartridge or a song's patterns don't fit.
+// `error` where the bank has no songs, a record leaves the cartridge or a song's patterns don't fit.
 bool ReadBank(const Rom& rom, uint32_t address, Bank& bank, std::vector<Song>& songs, std::string& error);
 
 // Returns the end of the instrument record at `record`: the record and its samples, rounded up to a word.

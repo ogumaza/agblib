@@ -23,6 +23,11 @@ using agblib::sequence_export::agb::SongVersion;
 // starts with channel 9's kit switched off.
 std::vector<SongVersion> SongVersions(const DriverInfo& info, int song);
 
+// Returns the gain in centibels at which a SoundFont player plays a song's MIDI file and SoundFont against the driver:
+// -30.10 cB. The kit plays at the centre pan with its levels in its velocities (agb::CentredReferenceGain()). The PSG's
+// tracks play at -29.42 cB (agb::ReferenceGain()), and the files take the kit's gain.
+double ReferenceGain();
+
 // Works out a song's length, loop and channels the way ConvertSong() does, without writing anything.
 SongReport InspectSong(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings);
 

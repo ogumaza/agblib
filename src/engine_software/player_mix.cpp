@@ -29,9 +29,7 @@ constexpr uint32_t kSkip = 0xBC;
 constexpr uint32_t kHandlerStep = 4;
 constexpr uint32_t kMostSkips = 2;
 
-// The clip table's size for up to 2 music channels, the share of it that the default gain gives the slope, and the
-// shift of the sum before the table.
-constexpr int kSmallTable = 512;
+// The share of the clip table that the default gain gives the slope, and the shift of the sum before the table.
 constexpr int kDefaultGainShift = 5;
 constexpr int kSumShift = 6;
 
@@ -56,7 +54,7 @@ bool IsHandler(uint32_t handler, uint32_t base)
 // the channels shifted right by 6, from the table's middle.
 void Player::BuildClipTable()
 {
-    const int size = music_ <= 2 ? kSmallTable : music_ << 8;
+    const int size = int(ClipTableSize(uint32_t(music_)));
     int32_t gain = int32_t(info_.build.gain);
     if (gain == 0)
     {

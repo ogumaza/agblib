@@ -6,6 +6,8 @@
 #include "agb_conversion_test_util.h"
 #include "rare_test_util.h"
 
+#include "agblib/sequence_export/agb/midi.h"
+
 namespace agblib::sequence_export::rare
 {
 namespace
@@ -885,6 +887,70 @@ void TestTrackChoice()
     SEQLIB_CHECK(ConvertSong(rom, info, 0, opt, nullptr).silent);
 }
 
+// The volume byte holds up to 255, and no known song sets one above 127. Nothing anchors how the console plays
+// such a volume, and the default files keep what the conversion wrote before the linear law: CC7 at 127, and each
+// velocity v alone, as 127 x √(v / 127), rounded: 64 as 90. No note passes the full level, and nothing warns. Under the
+// linear law on two channels (the DS's copies), the product of the volume and the velocity raises the velocity: 64 at
+// a volume of 200 plays at 200 / 127 x 64 / 127 of the full level, 127 x √(0.794) = 113. Velocity 127 passes the full
+// level by 200 / 127 and plays at 127, with the warning of full levels.
+void TestVolumeAboveFull()
+{
+    const Format kFormat = Format::kChannelByte;
+    Cart cart(kFormat);
+    const auto bank = cart.Bank({{0, cart.Sample(Saw(), 32)}});
+    cart.Tune({Track(kFormat)
+                   .Tempo(500000)
+                   .Program(0, 0)
+                   .Control(0, kCtrlVolume, 200)
+                   .On(0, 60, 64)
+                   .Wait(240)
+                   .Off(0, 60)
+                   .On(0, 62, 127)
+                   .Wait(240)
+                   .Off(0, 62)
+                   .End()},
+              bank);
+    const Rom rom = cart.ToRom();
+    const DriverInfo info = Detect(rom);
+
+    const auto converted = [&](const ConvertSettings& settings, std::vector<int>& volumes, std::vector<int>& velocities)
+    {
+        const SongReport r = ConvertSong(rom, info, 0, settings, nullptr);
+        const MidiEvents m = ReadMidi(r.midi_path);
+        for (const auto& e : m.Find(0xB0))
+        {
+            if (e.bytes[1] == 7)
+            {
+                volumes.push_back(e.bytes[2]);
+            }
+        }
+        for (const auto& e : m.Find(0x90))
+        {
+            velocities.push_back(e.bytes[2]);
+        }
+
+        return r;
+    };
+
+    ConvertSettings plain = TempSettings("volume_plain");
+    ConvertSettings linear = TempSettings("volume_linear");
+    linear.linear_pans = true;
+    linear.linear_channels = 2;
+    std::vector<int> plain_volumes, plain_velocities, linear_volumes, linear_velocities;
+    const SongReport by_default = converted(plain, plain_volumes, plain_velocities);
+    const SongReport by_linear = converted(linear, linear_volumes, linear_velocities);
+    const auto warns = [](const SongReport& r)
+    { return std::ranges::find(r.warnings, agblib::sequence_export::agb::FullLevelsWarning(1)) != r.warnings.end(); };
+
+    SEQLIB_CHECK(by_default.ok && by_linear.ok);
+    SEQLIB_CHECK(plain_volumes == std::vector<int>({127}));
+    SEQLIB_CHECK(plain_velocities == std::vector<int>({90, 127}));
+    SEQLIB_CHECK(!warns(by_default) && by_default.track_levels.empty());
+    SEQLIB_CHECK(linear_volumes == std::vector<int>({127}));
+    SEQLIB_CHECK(linear_velocities == std::vector<int>({113, 127}));
+    SEQLIB_CHECK(warns(by_linear));
+}
+
 // The tune that the game plays by the water has a version above water and one under water. From the tune's second
 // frame, each version leaves the channels of the other out of the mix and out of the voice limit. Neither MIDI file has
 // the channels of the other version.
@@ -1000,6 +1066,7 @@ int RunTests()
     TestSharedDrumBank();
     TestTrackChoice();
     TestWaterVersions();
+    TestVolumeAboveFull();
 
     return seqlib::testing::Summary("rare_conversion");
 }

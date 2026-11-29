@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ntdlib/commands/sequence.h"
+#include "ntdlib/krawall/walk.h"
 #include "seqlib/midi/reader.h"
 #include "seqlib/testing/check.h"
 
@@ -77,7 +78,7 @@ void TestDetection()
     SEQLIB_CHECK_EQ(info.sine, kSineTable);
     SEQLIB_CHECK_EQ(info.periods, kPeriodTable);
     SEQLIB_CHECK_EQ(info.linear, kLinearTable);
-    SEQLIB_CHECK_EQ(info.mix_rate, 16384);
+    SEQLIB_CHECK(info.mix_rate == 16384);
     SEQLIB_CHECK_EQ(info.frame_samples, 276);
     SEQLIB_CHECK(info.stereo);
     SEQLIB_CHECK_EQ(info.quality, 0);
@@ -193,6 +194,36 @@ void TestPlayer()
     SEQLIB_CHECK_EQ(periods[10], 1712 - 64);
     SEQLIB_CHECK_EQ(periods[11], 1712 - 128);
     SEQLIB_CHECK_EQ(first[11].inc, int32_t((14317456 / (1712 - 128)) << 2));
+}
+
+// The walk of a piece measures the test module: its jump goes back to its first row after 5 rows of 3 ticks. The loop
+// starts at the first tick, a tick's samples after the start, and a pass takes 15 ticks. Without the jump, the module
+// played as a jingle stops on one of its 15 ticks, and has no pass. A walk that ends before the loop comes back is cut
+// off.
+void TestMeasurePiece()
+{
+    Cart cart;
+    const uint32_t looped = cart.Module(2, 5, LoopingCells());
+    std::vector<Cell> once = LoopingCells();
+    once.pop_back();
+    const uint32_t jingle = cart.Module(2, 5, once);
+    const Rom rom = cart.ToRom();
+    const DriverInfo info = Detect(rom);
+    Player loop_player(rom, info, looped);
+    Player jingle_player(rom, info, jingle, ntdlib::krawall::kModeJingle);
+    Player short_player(rom, info, looped);
+
+    const ntdlib::krawall::PieceLength loop = ntdlib::krawall::MeasurePiece(loop_player, 60 * 16384);
+    const ntdlib::krawall::PieceLength stop = ntdlib::krawall::MeasurePiece(jingle_player, 60 * 16384);
+    const ntdlib::krawall::PieceLength cut = ntdlib::krawall::MeasurePiece(short_player, 10 * kTickSamples);
+
+    SEQLIB_CHECK(!loop.stopped && !loop.cut_off);
+    SEQLIB_CHECK_EQ(loop.intro, kTickSamples);
+    SEQLIB_CHECK_EQ(loop.pass, 15 * kTickSamples);
+    SEQLIB_CHECK(stop.stopped && !stop.cut_off);
+    SEQLIB_CHECK(stop.intro > 0 && stop.intro <= 15 * kTickSamples && stop.intro % kTickSamples == 0);
+    SEQLIB_CHECK_EQ(stop.pass, 0);
+    SEQLIB_CHECK(cut.cut_off && !cut.stopped);
 }
 
 // The mixer plays a sample to its end, or to its loop's end and back to the loop's start, or with a loop back and
@@ -438,7 +469,7 @@ void TestShortLoop()
     const DriverInfo info = Detect(rom);
     InstrumentSet set;
     set.Program(kHeader, 0, 0);
-    const Sf2File sf = set.Build(rom, info);
+    const Sf2File sf = SoundFontOf(set, rom, info);
     SEQLIB_REQUIRE_EQ(sf.samples.size(), 1);
     SEQLIB_CHECK(agblib::testing::agb_files::LengthenedLoop(sf.samples[0], 14, 6));
 }
@@ -451,8 +482,8 @@ void TestInstruments()
     cart.Module(1, 4, {{0, 0, 49, 1}});
     const Rom rom = cart.ToRom();
     const DriverInfo info = Detect(rom);
-    agblib::krawall::ModuleInfo module;
-    SEQLIB_REQUIRE(agblib::krawall::ReadModule(rom, info.build, info.modules[0], module));
+    ntdlib::krawall::ModuleInfo module;
+    SEQLIB_REQUIRE(ntdlib::krawall::ReadModule(rom.View(), info.build, info.modules[0], module));
 
     const auto forward = agblib::krawall::ReadSample(rom, info, 0);
     const auto one_shot = agblib::krawall::ReadSample(rom, info, 1);
@@ -463,11 +494,11 @@ void TestInstruments()
                  forward->end - forward->data == kForwardPoints);
     SEQLIB_CHECK(forward->rate == kC4Rate && forward->volume == 64 && forward->header == rom.U32(kSampleTable));
     SEQLIB_CHECK(one_shot->loop == 0 && one_shot->volume == 48 && one_shot->end - one_shot->data == kOneShotPoints);
-    SEQLIB_CHECK(instrument->address == 0 && instrument->regions == std::vector<agblib::krawall::Region>(
-                                                                        {{1, agblib::krawall::kInstrumentNotes, 2}}));
+    SEQLIB_CHECK(instrument->address == 0 && instrument->regions == std::vector<ntdlib::krawall::Region>(
+                                                                        {{1, ntdlib::krawall::kInstrumentNotes, 2}}));
     SEQLIB_CHECK(lookup->instrument == 0 && lookup->sample == 1 && lookup->header == rom.U32(kSampleTable + 4) &&
                  lookup->key == 48);
-    SEQLIB_CHECK(!agblib::krawall::LookUpInstrument(rom, info, module, 2, agblib::krawall::kNoteOff));
+    SEQLIB_CHECK(!agblib::krawall::LookUpInstrument(rom, info, module, 2, ntdlib::krawall::kNoteOff));
     SEQLIB_CHECK(!agblib::krawall::ReadInstrument(rom, info, module, 0));
 }
 
@@ -543,7 +574,7 @@ void TestPerformance()
     const SongFiles files = ConvertSongFiles(rom, info, 0, opt);
     const agblib::krawall::Decoded decoded = agblib::krawall::DecodeRomSequence(rom, info, 0);
     const std::vector<uint32_t> offsets =
-        agblib::krawall::ItemOffsets(decoded.sequence, agblib::krawall::TraitsOf(info));
+        ntdlib::krawall::ItemOffsets(decoded.sequence, ntdlib::krawall::TraitsOf(info.build));
 
     std::vector<std::tuple<uint32_t, int, uint32_t>> notes;
     std::array<std::vector<uint32_t>, 2> entries;
@@ -660,6 +691,7 @@ int RunTests()
 {
     TestDetection();
     TestPlayer();
+    TestMeasurePiece();
     TestMixer();
     TestEnhancedAttack();
     TestSongs();

@@ -9,15 +9,13 @@
 #include <optional>
 #include <vector>
 
+#include "ntdlib/sequence_export/steps/channel_writer.h"
+
 namespace agblib::sequence_export::agb
 {
 
 // A preset's bank and program.
-struct BankProgram
-{
-    int bank = 0;
-    int program = 0;
-};
+using ntdlib::sequence_export::steps::BankProgram;
 
 // Gives each song's presets their banks and programs. A song's presets go in the bank numbered after the song, from
 // program 0. Each bank then contains the presets of one song. MIDI selects banks 0 to 127. The presets of a song

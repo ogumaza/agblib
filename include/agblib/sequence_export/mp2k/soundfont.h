@@ -30,6 +30,11 @@ namespace sf2 = seqlib::sf2;
 // Returns the SoundFont envelope that comes closest to a voice's envelope in the driver.
 VolumeEnvelope EnvelopeFor(const DriverInfo& info, const Voice& voice);
 
+// Returns the gain in centibels at which a SoundFont player plays a song's MIDI file and SoundFont against the driver,
+// before the rounding of the controllers and the driver's levels: 30.78 cB, and 20.55 cB with Camelot's mixer. A target
+// that plays the files at the driver's level takes it off.
+double ReferenceGain(const DriverInfo& info);
+
 // The synth voices of Camelot's mixer. The mixer plays a sample of no length as a wave that it makes from the sample's
 // data.
 enum class Synth
@@ -57,8 +62,9 @@ public:
     // voice whose release is slower than kExclusiveRelease gets the exclusive class of the voice's channel, 1 to 4. A
     // note of the class then ends the notes of the class before it on its MIDI channel. The driver ends them there too:
     // a track's next note on a PSG channel takes the channel. A quicker release gets no class. FluidSynth's fade would
-    // slow it down.
-    SoundfontBuilder(const Rom& rom, const DriverInfo& info, bool psg_exclusive = false);
+    // slow it down. With `linear_pans`, a drum kit's zones take their pans for a mixer that pans linearly
+    // (ConvertSettings::linear_pans).
+    SoundfontBuilder(const Rom& rom, const DriverInfo& info, bool psg_exclusive = false, bool linear_pans = false);
 
     Sf2File& File()
     {
@@ -106,6 +112,7 @@ private:
     const Rom& rom_;
     const DriverInfo& info_;
     bool psg_exclusive_;
+    bool linear_pans_;
     Sf2File file_;
     std::map<std::array<uint8_t, 12>, int> instruments_;    // by the voice's bytes
     std::map<std::pair<int, uint32_t>, int> samples_;       // by kind and source

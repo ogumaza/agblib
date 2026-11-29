@@ -85,9 +85,11 @@ void WriteConductor(MidiTrack& conductor, const std::string& title, const std::s
 
 // Writes one track's events on MIDI channel `ch`, sending program changes and controllers where they change, and where
 // each first comes from `loop`, the loop's start, on. `sound_of` gives the preset and key of a note-on event, `range`
-// is the pitch bend range in semitones, and `tick_of` gives a frame's tick on the track.
-void WriteTrack(MidiTrack& mt, int ch, int range, const std::vector<Event>& events, std::optional<uint32_t> loop,
-                const std::function<NoteSound(const Event&)>& sound_of, const std::function<uint32_t(double)>& tick_of)
+// is the pitch bend range in semitones, and `tick_of` gives a frame's tick on the track. The levels follow `law`.
+// Returns their tally.
+LevelTally WriteTrack(MidiTrack& mt, int ch, int range, const std::vector<Event>& events, std::optional<uint32_t> loop,
+                      const std::function<NoteSound(const Event&)>& sound_of,
+                      const std::function<uint32_t(double)>& tick_of, const LevelLaw& law)
 {
     // The first note's preset is selected before anything plays, and the controllers start reset.
     BankProgram program;
@@ -113,11 +115,12 @@ void WriteTrack(MidiTrack& mt, int ch, int range, const std::vector<Event>& even
 
     // The channel's settings, the echo that the track's events last gave, and the key that's playing (-1 if none).
     int cc10 = 64, cc11 = 0, cc91 = 0, bend = 8192, echo = 0, key = -1;
+    LevelTally levels;
 
     auto set_levels = [&](uint32_t tick, double l, double r)
     {
         int n10 = cc10, n11 = cc11;
-        LevelsToControllers(l, r, n10, n11);
+        levels.Add(LevelsToControllers(l, r, law, n10, n11));
         if (n10 != cc10)
         {
             mt.Control(tick, ch, cc::kPan, cc10 = n10);
@@ -211,6 +214,8 @@ void WriteTrack(MidiTrack& mt, int ch, int range, const std::vector<Event>& even
             break;
         }
     }
+
+    return levels;
 }
 
 // Moves the end of a song without a loop back to where its last sound dies away, when the end is more than
@@ -350,7 +355,8 @@ BeatGrid SongGrid(const std::array<std::vector<Event>, kTracks>& events, const S
 // `suffix`. Writes the SoundFont `sf` there too, titled `title`, unless `sf` is null. Adds each file's path to
 // `report`. Sets report.ok if every file is written. Otherwise adds the error to report.warnings. With `files`, the
 // files' bytes go there instead, with the SFZ files of `tracks`, and the report names no paths. SFZ files that can't
-// be made leave `files->sfz` empty, with a warning.
+// be made leave `files->sfz` empty, with a warning. With ConvertSettings::linear_pans, there are no SFZ files: they
+// would play CC10 and CC11 by the sin/cos law.
 void WriteSongFiles(const ConvertSettings& settings, const std::string& number, const std::string& suffix,
                     const std::string& title, const MidiFile& midi, SoundfontBuilder* sf,
                     std::span<const SfzTrack> tracks, SongReport& report, SongFiles* files)
@@ -372,7 +378,10 @@ void WriteSongFiles(const ConvertSettings& settings, const std::string& number, 
 
             try
             {
-                files->sfz = agblib::sequence_export::agb::TrackSfz(file, tracks, title, settings.program);
+                if (!settings.linear_pans)
+                {
+                    files->sfz = agblib::sequence_export::agb::TrackSfz(file, tracks, title, settings.program);
+                }
             }
             catch (const std::invalid_argument& e)
             {
@@ -539,6 +548,9 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     WriteConductor(midi.AddTrack(), title, named, ticks, rom, info, song, sim, settings.program.c_str());
 
     std::vector<SfzTrack> sfz_tracks;
+    const LevelLaw law = LevelLawOf(settings, kFifoLevel);
+    TrackLevels levels;
+    size_t track = 0; // the MIDI file's last track
     for (int t = 0; t < kTracks; t++)
     {
         if (!usage.used[size_t(t)])
@@ -547,6 +559,7 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
         }
 
         MidiTrack& mt = midi.AddTrack();
+        ++track;
         mt.Name(TrackName(t));
 
         // The range fits the track's largest bend. In the Eternal Duelist revision, a PSG note at the volume that's
@@ -561,9 +574,19 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
         {
             return ticks.Channel(t, frame, end_tick);
         };
-        WriteTrack(mt, channel[size_t(t)], range, events[size_t(t)], loop, sound_of, tick_of);
+        levels.Add(track, WriteTrack(mt, channel[size_t(t)], range, events[size_t(t)], loop, sound_of, tick_of, law));
         mt.SetEnd(end_tick);
         sfz_tracks.push_back(SfzTrackOf(TrackName(t), range, events[size_t(t)], sound_of, sf.File()));
+    }
+
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
     }
 
     WriteSongFiles(settings, number, versions[version].suffix, title, midi, shared ? nullptr : &sf, sfz_tracks, report,

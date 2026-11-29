@@ -17,6 +17,19 @@ namespace agblib::krawall
 {
 
 using agblib::agb::WriteTextFile;
+using ntdlib::krawall::Build;
+using ntdlib::krawall::kEntryEffect;
+using ntdlib::krawall::kEntryVolume;
+using ntdlib::krawall::kNoteOff;
+using ntdlib::krawall::kOrderEnd;
+using ntdlib::krawall::kOrderSkip;
+using ntdlib::krawall::ModuleInfo;
+using ntdlib::krawall::PatternData;
+using ntdlib::krawall::PatternRows;
+using ntdlib::krawall::ReadEntry;
+using ntdlib::krawall::ReadModule;
+using ntdlib::krawall::RowEntry;
+
 namespace
 {
 
@@ -140,7 +153,7 @@ std::string EntryText(const RowEntry& entry, uint8_t flags)
 std::string PatternText(const Rom& rom, Build build, int number, uint32_t pattern)
 {
     char line[256];
-    const int rows = int(PatternRows(rom, build, pattern));
+    const int rows = int(PatternRows(rom.View(), build, pattern));
     std::snprintf(line, sizeof line, "\nPattern %d at 0x%08X, %d rows\n", number, unsigned(pattern), rows);
     std::string out = line;
 
@@ -151,7 +164,7 @@ std::string PatternText(const Rom& rom, Build build, int number, uint32_t patter
         std::string text = line;
         for (uint8_t flags = rom.U8(at++); flags && rom.Contains(at); flags = rom.U8(at++))
         {
-            text += EntryText(ReadEntry(rom, build, flags, at), flags);
+            text += EntryText(ReadEntry(rom.View(), build, flags, at), flags);
         }
 
         out += text + "\n";
@@ -166,7 +179,7 @@ bool DumpSong(const Rom& rom, const DriverInfo& info, int song, const std::strin
 {
     ModuleInfo module;
     if (song < 0 || size_t(song) >= info.songs.size() ||
-        !ReadModule(rom, info.build, info.songs[size_t(song)].module, module))
+        !ReadModule(rom.View(), info.build, info.songs[size_t(song)].module, module))
     {
         error = "module " + std::to_string(song) + " can't be read";
         return false;

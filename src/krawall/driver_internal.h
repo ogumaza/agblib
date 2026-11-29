@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// Definitions that the parts of Krawall's detection share (driver.cpp, driver_modules.cpp, driver_songs.h and
-// driver_files.h): the limit on the modules and the settings of games that detection can't read. Only those files
+// Definitions that the parts of Krawall's detection share (driver.cpp, driver_songs.h and driver_files.h): the limit on
+// the modules and the settings of games that detection can't read. Only those files
 // include this header. The definitions therefore keep internal linkage.
 
 #pragma once
@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "ntdlib/krawall/build.h"
+#include "ntdlib/krawall/module.h"
 
 #include "agblib/agb/arm.h"
 #include "agblib/agb/rom.h"
@@ -31,6 +34,21 @@ using agblib::agb::ParseThumbPattern;
 using agblib::agb::RomTable;
 using agblib::agb::ThumbLiteral;
 using agblib::agb::ThumbPattern;
+using ntdlib::krawall::Build;
+using ntdlib::krawall::BuildName;
+using ntdlib::krawall::kModeJingle;
+using ntdlib::krawall::kModeLoop;
+using ntdlib::krawall::kModeSong;
+using ntdlib::krawall::kModuleChannels;
+using ntdlib::krawall::kModuleOrderCount;
+using ntdlib::krawall::kModulePatterns;
+using ntdlib::krawall::kModuleRestart;
+using ntdlib::krawall::kModuleSpeed;
+using ntdlib::krawall::kModuleTempo;
+using ntdlib::krawall::ModuleInfo;
+using ntdlib::krawall::ModuleSong;
+using ntdlib::krawall::ReadModule;
+using ntdlib::krawall::SongsInModule;
 
 namespace
 {

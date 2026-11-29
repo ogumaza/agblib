@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-// What the encoders of the GBA drivers' commands give (each driver's EncodeSequence).
+// What the encoders of the GBA drivers' commands give (each driver's EncodeSequence): ntdlib's form.
 
 #pragma once
 
-#include <cstdint>
-#include <vector>
+#include "ntdlib/commands/encoded.h"
 
 namespace agblib::agb
 {
 
-// The bytes of a sequence, and each item's offset in them. `offsets` has one more entry than the sequence has items:
-// the end.
-struct Encoded
-{
-    std::vector<uint8_t> bytes;
-    std::vector<uint32_t> offsets;
-};
+using ntdlib::commands::Encoded;
 
 } // namespace agblib::agb

@@ -10,6 +10,7 @@
 
 #include "ntdlib/commands/sequence.h"
 #include "ntdlib/commands/units.h"
+#include "ntdlib/testing/krawall_files.h"
 #include "xsflib/testing/check.h"
 
 #include "agblib/agb/rom.h"
@@ -28,12 +29,12 @@ using agblib::krawall::DriverInfo;
 using agblib::krawall::DriverOverrides;
 using agblib::testing::krawall_cart::Cart;
 using agblib::testing::krawall_cart::kInstrumentTable;
-using agblib::testing::krawall_cart::kPan;
 using agblib::testing::krawall_cart::kSampleData;
 using agblib::testing::krawall_cart::kSampleTable;
-using agblib::testing::krawall_cart::kVolumeSlide;
-using agblib::testing::krawall_cart::LoopingCells;
-using agblib::testing::krawall_cart::Pattern;
+using ntdlib::testing::krawall_files::kPan;
+using ntdlib::testing::krawall_files::kVolumeSlide;
+using ntdlib::testing::krawall_files::LoopingCells;
+using ntdlib::testing::krawall_files::Pattern;
 
 DriverInfo Detect(const Rom& rom)
 {
@@ -55,20 +56,20 @@ void TestCommands()
     Cart cart;
     cart.Module(
         2,
-        {{8, {{0, 0, 49, 1, 0x40}, {0, 1, 53, 2, -1, kPan, 0x20}, {2, 0, 0, 3}, {5, 0, agblib::krawall::kNoteOff, 0}}},
+        {{8, {{0, 0, 49, 1, 0x40}, {0, 1, 53, 2, -1, kPan, 0x20}, {2, 0, 0, 3}, {5, 0, ntdlib::krawall::kNoteOff, 0}}},
          {4, {{1, 1, -1, 0, -1, kVolumeSlide, 0x04}}}});
     const Rom rom = cart.ToRom();
     const DriverInfo info = Detect(rom);
-    const agblib::krawall::Traits traits = agblib::krawall::TraitsOf(info);
+    const ntdlib::krawall::Traits traits = ntdlib::krawall::TraitsOf(info.build);
     const agblib::krawall::Decoded decoded = agblib::krawall::DecodeRomSequence(rom, info, 0);
     const std::vector<ntdlib::commands::Command>& items = decoded.sequence.items;
 
     SEQLIB_REQUIRE(!decoded.opaque && decoded.entries.size() == 2 && items.size() > 10);
-    SEQLIB_CHECK(items[0].kind == Kind::kOther && items[0].encoding.opcode == agblib::krawall::kPatternOpcode);
+    SEQLIB_CHECK(items[0].kind == Kind::kOther && items[0].encoding.opcode == ntdlib::krawall::kPatternOpcode);
     SEQLIB_CHECK(items[1].kind == Kind::kNote && items[1].key == 49 && items[1].sample == 1 && items[1].index == 0);
     SEQLIB_CHECK(items[2].kind == Kind::kVolume && items[2].value.value == ToUnit(0x40, {}));
     SEQLIB_CHECK(items[3].kind == Kind::kNote && items[3].key == 53 && items[3].index == 1);
-    SEQLIB_CHECK(items[4].kind == Kind::kOther && items[4].encoding.opcode == agblib::krawall::kEffectOpcode + kPan &&
+    SEQLIB_CHECK(items[4].kind == Kind::kOther && items[4].encoding.opcode == ntdlib::krawall::kEffectOpcode + kPan &&
                  items[4].bytes == std::vector<uint8_t>({0x20}));
     SEQLIB_CHECK(items[5].kind == Kind::kWait && items[5].value.value == ToUnit(2, {}));
     SEQLIB_CHECK(items[6].kind == Kind::kProgram && items[6].value.value == ToUnit(3, {}));
@@ -85,20 +86,20 @@ void TestCommands()
     SEQLIB_CHECK(rows[0] == 8 && rows[1] == 4);
 
     // The bytes come back, from the first pattern to the module's header, with each pattern where the table says.
-    agblib::krawall::ModuleInfo module;
-    SEQLIB_REQUIRE(agblib::krawall::ReadModule(rom, info.build, info.modules[0], module));
-    const agblib::krawall::Encoded encoded = agblib::krawall::EncodeSequence(decoded.sequence, decoded.entries, traits);
+    ntdlib::krawall::ModuleInfo module;
+    SEQLIB_REQUIRE(ntdlib::krawall::ReadModule(rom.View(), info.build, info.modules[0], module));
+    const ntdlib::krawall::Encoded encoded = ntdlib::krawall::EncodeSequence(decoded.sequence, decoded.entries, traits);
     const std::vector<uint8_t> original(rom.Ptr(module.patterns[0]), rom.Ptr(info.modules[0]));
     SEQLIB_CHECK(encoded.bytes == original);
     SEQLIB_CHECK_EQ(encoded.offsets[decoded.entries[1]], module.patterns[1] - module.patterns[0]);
-    SEQLIB_CHECK(agblib::krawall::ItemOffsets(decoded.sequence, traits) == encoded.offsets);
+    SEQLIB_CHECK(ntdlib::krawall::ItemOffsets(decoded.sequence, traits) == encoded.offsets);
 
     // A pattern's last byte before the next that isn't 0.
     std::vector<uint8_t> bytes = original;
     const uint32_t second = module.patterns[1] - module.patterns[0];
     bytes[second - 1] = 0xFF;
     const std::vector<uint32_t> starts = {0, second};
-    const agblib::krawall::Decoded data = agblib::krawall::DecodeSequence(bytes, starts, traits);
+    const agblib::krawall::Decoded data = ntdlib::krawall::DecodeSequence(bytes, starts, traits);
     SEQLIB_CHECK(data.opaque && !data.reason.empty());
     SEQLIB_CHECK(data.sequence.items.size() == 2 && data.sequence.items[0].kind == Kind::kData &&
                  data.entries == std::vector<uint32_t>({0, 1}));
@@ -164,10 +165,10 @@ void TestLayoutPastInstrumentMap()
     {
         Cart cart;
         const uint32_t header = cart.Module(1, 4, {{0, 0, 49, 1}, {1, 0, 96, instrument_on_b7}});
-        cart.Put8(header + agblib::krawall::kModuleFlags, 1);
+        cart.Put8(header + ntdlib::krawall::kModuleFlags, 1);
         cart.Put32(kInstrumentTable, kInstrument);
         cart.Put16(kInstrument + 2 * 99, uint16_t((kFarEntry - kSampleTable) / 4));
-        cart.Put8(kSampleData + agblib::krawall::kSampleRelativeNote, 4);
+        cart.Put8(kSampleData + ntdlib::krawall::kSampleRelativeNote, 4);
         cart.Resize(kSize);
         const Rom rom = cart.ToRom();
         const DriverInfo info = Detect(rom);
@@ -194,7 +195,7 @@ void TestLayoutNoteOffPastInstrumentMap()
     {
         Cart cart;
         const uint32_t header = cart.Module(1, 4, {{0, 0, 49, 1}, {1, 0, 127, instrument_on_note_off}});
-        cart.Put8(header + agblib::krawall::kModuleFlags, 1);
+        cart.Put8(header + ntdlib::krawall::kModuleFlags, 1);
         cart.Put32(kInstrumentTable, kInstrument);
         cart.Put16(kInstrument + 2 * 126, uint16_t((kFarEntry - kSampleTable) / 4));
         cart.Resize(kSize);
@@ -222,12 +223,12 @@ void TestLayoutChainPastInstrumentMap()
     constexpr uint32_t kFarEntry = kRomBase + 0x1F000;
     Cart cart;
     const uint32_t header = cart.Module(1, 4, {{0, 0, 25, 1}, {1, 0, 60, 0}, {2, 0, 60, 0}});
-    cart.Put8(header + agblib::krawall::kModuleFlags, 1);
+    cart.Put8(header + ntdlib::krawall::kModuleFlags, 1);
     cart.Put32(kInstrumentTable, kInstrument);
     cart.Put16(kInstrument + 2 * 59, 1);
     cart.Put16(kInstrument + 2 * 99, uint16_t((kFarEntry - kSampleTable) / 4));
     const uint32_t one_shot = cart.ToRom().U32(kSampleTable + 4);
-    cart.Put8(one_shot + agblib::krawall::kSampleRelativeNote, 40);
+    cart.Put8(one_shot + ntdlib::krawall::kSampleRelativeNote, 40);
     cart.Resize(kSize);
     const Rom rom = cart.ToRom();
     const DriverInfo info = Detect(rom);

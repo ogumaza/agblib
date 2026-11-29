@@ -4,6 +4,9 @@
 // drum channel. mp2k_voice_channels_test.cpp tests the conversion with a channel for each voice, and the PSG's zones.
 // They build small synthetic cartridges in memory. No game ROM is needed.
 
+#include <cmath>
+#include <numbers>
+
 #include "agb_conversion_test_util.h"
 #include "mp2k_test_util.h"
 
@@ -317,8 +320,8 @@ void TestNoteChannels()
     constexpr int8_t kSquare = kFirstPsgChannel + 1;
     SEQLIB_REQUIRE_EQ(perf.note_commands.size(), 3);
     SEQLIB_REQUIRE_EQ(perf.note_channels.size(), 3);
-    SEQLIB_CHECK(perf.note_channels[0] == (NoteChannel{kSquare, 2, 24}));
-    SEQLIB_CHECK(perf.note_channels[1] == (NoteChannel{kSquare, 2, std::nullopt}));
+    SEQLIB_CHECK(perf.note_channels[0] == (NoteChannel{kSquare, 2, 24, 24}));
+    SEQLIB_CHECK(perf.note_channels[1] == (NoteChannel{kSquare, 2, std::nullopt, std::nullopt}));
     SEQLIB_CHECK(perf.note_channels[2].channel >= 0 && perf.note_channels[2].channel < kSquare - 1);
     SEQLIB_CHECK_EQ(perf.note_channels[2].psg, 0);
     SEQLIB_CHECK(!perf.note_channels[2].cut_tick);
@@ -338,6 +341,50 @@ void TestNoteChannels()
     }
 
     SEQLIB_CHECK_EQ(end, 24);
+}
+
+void TestReleasedNotesTaken()
+{
+    // Voice 0 plays a looped sample with the slowest release that falls. The track starts a note of one tick on each of
+    // 7 ticks, and the driver releases each one a tick after it starts. The cart's driver has 5 DirectSound channels,
+    // and notes 0 to 4 take them. Notes 5 and 6 each take channel 4, whose note the driver released in the same tick.
+    // The sounds of notes 4 and 5 stop there, in their releases, before they fall. A note at tick 11 takes channel 4
+    // again, 4 ticks after note 6's release. Notes 0 to 3 ring on, and no note is cut short.
+    Cart cart;
+    const uint32_t voices = cart.VoiceGroup({{0, Cart::Voice(0, cart.Wave(Saw(), 13379, 0), 60, {255, 0, 255, 254})}});
+    Track t;
+    t.Cmd(kCmdTempo, 75).Cmd(kCmdVoice, 0).Cmd(kCmdVol, 100);
+    for (int key = 60; key < 67; key++)
+    {
+        t.Note(1, key, 100).Wait(1);
+    }
+    t.Wait(4).Note(1, 72, 100).Wait(24).Fine();
+    cart.Song({t}, voices);
+    const Rom rom = cart.ToRom();
+    const DriverInfo info = Detect(rom);
+
+    const Performance perf = PerformSong(rom, info, 0, TempSettings("released_taken"));
+
+    SEQLIB_REQUIRE_EQ(perf.note_channels.size(), 8);
+    std::vector<std::optional<uint32_t>> taken;
+    for (const NoteChannel& channel : perf.note_channels)
+    {
+        SEQLIB_CHECK(!channel.cut_tick);
+        taken.push_back(channel.taken_tick);
+    }
+
+    std::vector<std::optional<uint32_t>> expected(8);
+    expected[4] = 5;
+    expected[5] = 6;
+    expected[6] = 11;
+    SEQLIB_CHECK(taken == expected);
+
+    // At tempo 150, a tick lasts a frame. The driver multiplies the level by 254/256 each frame and rounds it down. It
+    // takes 160 frames from 255 to 31, an eighth, and the zone's release falls at that pace. Note 6's release falls for
+    // 4 frames before the take.
+    const double fall = 4 * 20 * std::log10(255.0 / 31.0) / 160;
+    SEQLIB_CHECK(std::abs(perf.note_channels[6].taken_fall_db - fall) < 0.01);
+    SEQLIB_CHECK(perf.note_channels[4].taken_fall_db == 0.0f && perf.note_channels[5].taken_fall_db == 0.0f);
 }
 
 void TestPsgNoteTakenBeforeItSounds()
@@ -361,7 +408,7 @@ void TestPsgNoteTakenBeforeItSounds()
 
     constexpr int8_t kSquare = kFirstPsgChannel + 1;
     SEQLIB_REQUIRE_EQ(perf.note_channels.size(), 1);
-    SEQLIB_CHECK(perf.note_channels[0] == (NoteChannel{kSquare, 2, std::nullopt}));
+    SEQLIB_CHECK(perf.note_channels[0] == (NoteChannel{kSquare, 2, std::nullopt, std::nullopt}));
     const uint32_t offset = header.tracks[0] + uint32_t(taken) - perf.base;
     SEQLIB_REQUIRE_EQ(perf.unstarted.size(), 1);
     SEQLIB_CHECK(perf.unstarted[0] == (UnstartedNote{0, 24, 0, 60, 100, 2, offset}));
@@ -846,12 +893,109 @@ void TestDrumChannel()
     SEQLIB_CHECK(preset_list(second.sf2_path) == (Presets{{0, 2}, {128, 2}}));
 }
 
+// Returns the slope of the straight line through `ys` against `xs` that fits them best by least squares.
+double Slope(const std::vector<double>& xs, const std::vector<double>& ys)
+{
+    const double n = double(xs.size());
+    double sx = 0;
+    double sy = 0;
+    double sxx = 0;
+    double sxy = 0;
+    for (size_t i = 0; i < xs.size(); i++)
+    {
+        sx += xs[i];
+        sy += ys[i];
+        sxx += xs[i] * xs[i];
+        sxy += xs[i] * ys[i];
+    }
+
+    return (n * sxy - sx * sy) / (n * sxx - sx * sx);
+}
+
+// Checks ReferenceGain() against the driver's mixer. A ramp of 224 points plays at a fixed pitch, at full velocity: at
+// full volume in the centre (song 0), and on the left alone at volume 64 (song 1). The mixer plays the left side at
+// 8-bit points, out of 128. It rounds each point down, and the slope of the points against the ramp gives the side's
+// level. The MIDI file plays the note at full velocity with CC7 at 127. The default modulators give CC11 = c an
+// amplitude of (c / 127)^2, and the sine and cosine pan law plays CC10 = 64 at sin(π/4) on each side and CC10 = 0 on
+// the left alone. The SoundFont's zone holds no attenuation, and its sample holds 16-bit points, out of 32768. The
+// driver's volumes and CC11 are whole numbers: the gain of the files lies within 3 cB of ReferenceGain().
+void TestReferenceGain()
+{
+    std::vector<int8_t> ramp(224);
+    std::vector<double> ramp_points(ramp.size());
+    for (size_t i = 0; i < ramp.size(); i++)
+    {
+        ramp[i] = int8_t(int(i) - 112);
+        ramp_points[i] = ramp[i];
+    }
+
+    Cart cart;
+    const uint32_t voices = cart.VoiceGroup({{0, Cart::Voice(kFixed, cart.Wave(ramp))}});
+    cart.Song({Track().Cmd(kCmdVoice, 0).Cmd(kCmdVol, 127).Note(24, 60, 127).Wait(24).Fine()}, voices);
+    cart.Song({Track().Cmd(kCmdVoice, 0).Cmd(kCmdVol, 64).Cmd(kCmdPan, 0).Note(24, 60, 127).Wait(24).Fine()}, voices);
+    const Rom rom = cart.ToRom();
+    const DriverInfo info = Detect(rom);
+    ConvertSettings opt = TempSettings("reference_gain");
+
+    const double gain = ReferenceGain(info);
+
+    SEQLIB_CHECK(std::fabs(gain - 200 * std::log10(256 / (127 * std::numbers::sqrt2))) < 1e-9);
+    for (int song = 0; song < 2; song++)
+    {
+        seqlib::testing::SetContext("song " + std::to_string(song));
+        Sequencer seq(rom, info, song);
+        const MixedFrames m = Mix(seq, 4);
+        const int f = FirstSound(m);
+        SEQLIB_REQUIRE(f >= 0 && m.left[size_t(f)].size() >= ramp.size());
+        const std::vector<double> mixed(m.left[size_t(f)].begin(), m.left[size_t(f)].begin() + ptrdiff_t(ramp.size()));
+        const double driver = Slope(ramp_points, mixed) / 128;
+
+        const SongReport r = ConvertSong(rom, info, song, opt, nullptr);
+        SEQLIB_REQUIRE(r.ok);
+        const MidiEvents midi = ReadMidi(r.midi_path);
+        const auto notes = midi.Find(0x90);
+        SEQLIB_REQUIRE_EQ(notes.size(), 1);
+        SEQLIB_CHECK_EQ(int(notes[0].bytes[2]), 127);
+        std::map<int, int> controls;
+        for (const auto& e : midi.Find(0xB0))
+        {
+            controls[e.bytes[1]] = e.bytes[2];
+        }
+
+        SEQLIB_CHECK_EQ(controls[cc::kVolume], 127);
+        SEQLIB_REQUIRE_EQ(controls[cc::kPan], song == 0 ? 64 : 0);
+        const Sf2Records sf = ReadSf2(r.sf2_path);
+        const auto zone = sf.ZoneGens(Le16(sf.Record("inst", 22, 0) + 20) + 1);
+        SEQLIB_CHECK(!zone.count(sf2::kInitialAttenuation));
+        const uint32_t start = Le32(sf.Record("shdr", 46, 0) + 20);
+        std::vector<double> sample(ramp.size());
+        for (size_t i = 0; i < sample.size(); i++)
+        {
+            sample[i] = int16_t(Le16(&sf.chunks.at("smpl")[2 * (start + i)]));
+        }
+
+        const double expression = controls[cc::kExpression] / 127.0;
+        const double side = song == 0 ? std::sin(std::numbers::pi / 4) : 1.0;
+        const double files = Slope(ramp_points, sample) / 32768 * expression * expression * side;
+
+        SEQLIB_CHECK(std::fabs(200 * std::log10(files / driver) - gain) < 3);
+    }
+
+    seqlib::testing::SetContext("");
+
+    // Camelot's mixer plays a sample channel at 9/8 of the driver's level, and its samples leave out the master volume.
+    DriverInfo camelot = info;
+    camelot.camelot_mixer = true;
+    SEQLIB_CHECK(std::fabs(gain - ReferenceGain(camelot) - 200 * std::log10(9.0 / 8)) < 1e-9);
+}
+
 int RunTests()
 {
     TestConversion();
     TestSongFiles();
     TestVoiceGroupFiles();
     TestNoteChannels();
+    TestReleasedNotesTaken();
     TestPsgNoteTakenBeforeItSounds();
     TestPerformance();
     TestLevels();
@@ -862,6 +1006,7 @@ int RunTests()
     TestSharedPresets();
     TestSharedDrumChannel();
     TestDrumChannel();
+    TestReferenceGain();
 
     return seqlib::testing::Summary("mp2k_conversion");
 }

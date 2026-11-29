@@ -2,6 +2,7 @@
 
 #include "agblib/engine_software/driver.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -45,6 +46,10 @@ constexpr uint32_t kBankLiteralReach = 8;
 // The limits of a song's header that a read accepts.
 constexpr uint32_t kMaxRows = 256;
 
+// The clip table's entries for each music channel, and the fewest entries that it has.
+constexpr uint32_t kClipEntriesPerChannel = 256;
+constexpr uint32_t kSmallClipTable = 512;
+
 // The first instructions of each routine that a build lists, in ParseThumbPattern()'s form.
 struct RoutineCode
 {
@@ -84,15 +89,49 @@ constexpr ManagerCode kManagerCode[] = {
 // The Santa Clause 3's build. The addresses come from a reading of the game's code. The game's sound manager (methods
 // 0x0802CA84 to 0x0802CFBC) sets up the driver once: the reset with the allocator 0x0802CFBD (fixed buffers in IWRAM),
 // the init with mono output at 13,378 Hz and the default gain, the bank's load and 2 effect channels on the table
-// 0x0871D8C0. Its start (0x0802CBE8) takes the music volume 0xD2 (the word at 0x08055CA4) and a ramp of 0x40 frames, of
-// 1 for song 6 (callers 0x0800D908, 0x080223EA and 0x08025F3E). Each caller enters a state of the player. The state
-// switches to a level or a screen 120 frames after its animation ends, and the switch fades the music out (0x0802CDD0).
-// Runs in mGBA 0.11.0 entered the three states through the player's switch of states (0x08007220) in a live level. The
-// fade started 175 or 200 frames after song 6's start, and the driver first returns to the restart order 245 frames
-// after it. Song 6 therefore plays one pass. Song 5 is a jingle: the game plays it with 0x0802CC7C over the song that
-// plays (0x0800FD26, 0x0802546C, 0x08028B02 and 0x0802A2CE). The crt0 stores WAITCNT 0x4014, and the game then stores
-// 0x4314 every few frames (0x0803EAFC). IE 0x2005 and DISPSTAT 0x1B28: the vertical blank runs the manager's routine
-// 0x0802CEB8 and the vertical count at line 27 its 0x0802CEC8.
+// 0x0871D8C0. The call of the bank's load at 0x0802CF90 passes the bank at 0x08763448. Its start (0x0802CBE8) takes the
+// music volume 0xD2 (the word at 0x08055CA4) and a ramp of 0x40 frames, of 1 for song 6 (callers 0x0800D908,
+// 0x080223EA and 0x08025F3E). Each caller enters a state of the player. The state switches to a level or a screen 120
+// frames after its animation ends, and the switch fades the music out (0x0802CDD0). Runs in mGBA 0.11.0 entered the
+// three states through the player's switch of states (0x08007220) in a live level. The fade started 175 or 200 frames
+// after song 6's start, and the driver first returns to the restart order 245 frames after it. Song 6 therefore plays
+// one pass. Song 5 is a jingle. Its callers (0x0800FD26, 0x0802546C, 0x08028B02 and 0x0802A2CE) are the goal states
+// that end a level, one for each class of player. Runs in mGBA 0.11.0 reached all four in live levels. Each first stops
+// the music (0x0802CBDC, which clears the driver's saved place), then starts the jingle with 0x0802CC7C (r1 5) at the
+// music volume that the level's ramp reached. The driver stops at the jingle's end. The crt0 stores WAITCNT 0x4014, and
+// the game then stores 0x4314 every few frames (0x0803EAFC). IE 0x2005 and DISPSTAT 0x1B28: the vertical blank runs the
+// manager's routine 0x0802CEB8 and the vertical count at line 27 its 0x0802CEC8.
+//
+// The driver's play sets up the song's channels (0x08000218) for about 140 lines. Where the vertical count at line 27
+// comes during the play, its step of the ramp comes before the song's first mix. Runs in mGBA 0.11.0 from the boot
+// logged the line of each song's first start in a play of the game. The title starts song 10 (the call at 0x08017334)
+// at line 15, and the story starts song 3 (0x0800BAC8) at line 179. Each level starts its song at the end of its set-up
+// (0x080183E8), which runs four or five frames with the interrupts on. The song is the level's entry in the table at
+// 0x08149354, by the level's index (0x080187A8). The runs went from level to level through the game's scenes. A level
+// ends in the player's goal state, which stops the music, plays the jingle and switches the scene 170 frames later. The
+// runs entered it through the player's switch of states (0x08007220). Where a level's code leaves that state at once,
+// they sent the level its end (event 13 of 0x08018C44). The runs entered the goal state of each world's first bonus
+// game (Bonus01) the same way. There the game switched the scene about 14,400 frames after the call. The second bonus
+// game (Bonus02) ended without a call: the game entered its goal state (the jingle's caller 0x0802A2CE) 11,000 to
+// 12,100 frames after the set-up. From the boot, the first level of each song started it at these lines: song 7 at 74
+// (World01_Level01A), 8 at 148 (World01_Level03A), 4 at 94 (Bonus01_Level01), 9 at 57 (Bonus02_Level01), 2 at 199
+// (World02_Level04A), 0 at 145 (World03_Level03A) and 1 at 66 (World04_Level01A). Song 11's first level,
+// World02_LevelCS, follows the boss of World02_Level04A and its cutscene, and plays the song for 8 s. Song 11 then
+// plays on from World03_Level01A, at line 157. Runs of a new game whose switch of scenes went to the cutscene before a
+// level started song 2 at line 202, 11 at 152 and 0 at 167. The starts of songs 0, 2, 8 and 11 take the step. The line
+// of a level's start depends on the heap's state that the earlier play leaves, and another play can move it by tens of
+// lines. Runs that kept save states between the levels started song 1 at line 24 or 84. The game's code on the ARM
+// interpreter matched mGBA's FIFO A bytes of each start for 300 frames: songs 7, 8, 4, 9, 11 (World03_Level01A) and 1
+// from the boot, and 2, 11 and 0 from the cutscenes.
+//
+// The allocator returns 0x03004038 for every clip table, and the free (0x0802CFB8) does nothing. The init sizes the
+// table for 4 channels (0x400 entries, 127 from 0x300 on). Every song of the bank has 6 channels. The first play after
+// the boot stores the centre 0x03004338 (0x0800030C) and then builds 0x600 entries over the old table from the top
+// down, for 140 lines. The title's start is the first music after the boot. Its call at line 15 puts the vertical count
+// at line 27 inside the build, and the frame that it mixes has 224 bytes of 127: the old table's entry at the new
+// centre. Song 10's start therefore gets `frame_in_start`. The story's start of song 3 finds a table of 0x600 entries
+// and mixes 0 there. The game's code on the ARM interpreter, with the store and the routine of the vertical count
+// before the manager's start, matched mGBA's FIFO A bytes of the title's start, the frame of 127 included.
 Build SantaClause3()
 {
     Build b;
@@ -124,6 +163,7 @@ Build SantaClause3()
                  .ramp_frames = 0x40,
                  .object = 0x02000000};
     b.mixer_state = 0x030003D4;
+    b.clip_table = 0x03004038;
     b.channels = 0x03000778;
     b.sequencer = 0x03000A74;
     b.sine = 0x080484E8;
@@ -134,6 +174,7 @@ Build SantaClause3()
     b.rate = kRateHigh;
     b.effect_channels = 2;
     b.effect_table = 0x0871D8C0;
+    b.bank = 0x08763448;
     b.music_channels = 8;
     b.waitcnt = 0x4314;
     b.dispstat = 0x1B28;
@@ -141,6 +182,13 @@ Build SantaClause3()
     b.starts.assign(12, SongStart{.frames = 0x40});
     b.starts[5] = {.jingle = true};
     b.starts[6] = {.frames = 1, .one_pass = true};
+    for (const int song : {0, 2, 3, 8, 10, 11})
+    {
+        b.starts[size_t(song)].step_in_start = true;
+    }
+
+    b.starts[10].frame_in_start = true;
+
     return b;
 }
 
@@ -328,16 +376,43 @@ std::vector<GameStep> SetUpSteps(const DriverInfo& info)
 
 std::vector<GameStep> StartSteps(const DriverInfo& info, int song)
 {
-    const Manager& m = info.build.manager;
-    const SongStart& start = info.songs.at(size_t(song)).start;
+    const Build& b = info.build;
+    const Manager& m = b.manager;
+    const Song& s = info.songs.at(size_t(song));
+    const SongStart& start = s.start;
+
+    // The play's set-up of the song's channels (0x08000218) stores the clip table's centre before it builds the table.
+    // A later start finds the table that an earlier play built, with 0 at the centre.
+    const uint32_t channels = std::min<uint32_t>(s.channels, b.music_channels);
+    const uint32_t centre = b.clip_table + ClipTableSize(channels) / 2;
+    std::vector<GameStep> steps = {{.address = b.mixer_state + kMixerClipCentre, .values = {centre}, .size = 4},
+                                   {.address = centre, .values = {0}, .size = 1, .later_start = true}};
     if (start.jingle)
     {
         // A jingle plays over a song at the manager's music volume.
-        return {{.address = info.build.routines.music_volume | 1, .values = {m.music_volume}},
-                {.address = m.jingle | 1, .values = {m.object, uint32_t(song)}}};
+        steps.push_back({.address = b.routines.music_volume | 1, .values = {m.music_volume}});
+        steps.push_back({.address = m.jingle | 1, .values = {m.object, uint32_t(song)}});
+        return steps;
     }
 
-    return {{.address = m.start | 1, .values = {m.object, uint32_t(song), start.frames, m.music_volume}}};
+    // The vertical count during the build mixes its frame from the old table's entry at the centre.
+    if (start.frame_in_start)
+    {
+        steps.push_back({.address = m.vcount | 1, .values = {m.object}});
+    }
+
+    steps.push_back({.address = m.start | 1, .values = {m.object, uint32_t(song), start.frames, m.music_volume}});
+    if (start.step_in_start)
+    {
+        steps.push_back({.address = m.music_ramp | 1, .values = {m.object}});
+    }
+
+    return steps;
+}
+
+uint32_t ClipTableSize(uint32_t music_channels)
+{
+    return std::max(kSmallClipTable, music_channels * kClipEntriesPerChannel);
 }
 
 uint32_t PitchEntry(const Build& build, int32_t index)
@@ -364,16 +439,24 @@ uint32_t InstrumentEnd(const Rom& rom, uint32_t record)
 
 bool ReadBank(const Rom& rom, uint32_t address, Bank& bank, std::vector<Song>& songs, std::string& error)
 {
-    if (!rom.Contains(address, kBankSongTable) || rom.U8(address + kBankVersion) != kBankVersionOne)
+    if (!rom.Contains(address, kBankSongTable))
     {
-        error = "no bank of set version 1 at " + Hex(address);
+        error = "the bank at " + Hex(address) + " is outside the cartridge";
         return false;
     }
 
+    // The driver's bank load reads neither the kind nor the version, and a GSF set's trim zeroes both. The read
+    // therefore checks neither.
     bank.address = address;
     bank.kind = rom.U8(address + kBankKind);
     const uint32_t song_count = rom.U8(address + kBankSongs);
     const uint32_t instrument_count = rom.U8(address + kBankInstruments);
+    if (song_count == 0)
+    {
+        error = "the bank at " + Hex(address) + " has no songs";
+        return false;
+    }
+
     if (!rom.Contains(address + kBankSongTable, 4 * song_count))
     {
         error = "the bank at " + Hex(address) + " has a song table outside the cartridge";
@@ -410,6 +493,12 @@ bool ReadBank(const Rom& rom, uint32_t address, Bank& bank, std::vector<Song>& s
     }
 
     return true;
+}
+
+uint32_t BankAddress(const Rom& rom, const Build& build)
+{
+    const uint32_t bank = BankFromCalls(rom, build.routines.bank_load);
+    return bank != 0 ? bank : build.bank;
 }
 
 bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
@@ -465,7 +554,7 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
     }
 
     info.build = *build;
-    const uint32_t bank = BankFromCalls(rom, build->routines.bank_load);
+    const uint32_t bank = BankAddress(rom, *build);
     if (bank == 0)
     {
         error = "Engine Software's driver: no call of the bank's load at " + Hex(build->routines.bank_load) +

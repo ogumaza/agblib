@@ -3,13 +3,8 @@
 #include "agblib/agb/song_plan.h"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <numeric>
-#include <tuple>
-#include <utility>
 #include <vector>
 
 namespace agblib::agb
@@ -68,80 +63,6 @@ SongPlan PlanSong(const std::vector<TrackLayout>& tracks, int loops, LoopStart s
     }
 
     return plan;
-}
-
-PassComparison::PassComparison(uint64_t start, uint64_t length) : start_(start), length_(length)
-{
-}
-
-void PassComparison::Add(uint64_t on, int channel, int key, std::vector<double> settings)
-{
-    if (on < start_ || length_ == 0)
-    {
-        return;
-    }
-
-    const uint64_t pass = (on - start_) / length_;
-    if (pass < 2)
-    {
-        passes_[pass].push_back({on - start_ - pass * length_, channel, key, std::move(settings)});
-    }
-}
-
-bool PassComparison::Alike() const
-{
-    std::array<std::vector<Start>, 2> sorted = passes_;
-    for (std::vector<Start>& pass : sorted)
-    {
-        std::sort(pass.begin(), pass.end());
-    }
-
-    return sorted[0] == sorted[1];
-}
-
-bool PassComparison::Alike(double tolerance) const
-{
-    const auto earlier = [](const Start& a, const Start& b)
-    {
-        return std::tie(a.at, a.channel, a.key) < std::tie(b.at, b.channel, b.key);
-    };
-
-    std::array<std::vector<Start>, 2> sorted = passes_;
-    for (std::vector<Start>& pass : sorted)
-    {
-        std::stable_sort(pass.begin(), pass.end(), earlier);
-    }
-
-    const auto near = [&](const Start& a, const Start& b)
-    {
-        if (std::tie(a.at, a.channel, a.key) != std::tie(b.at, b.channel, b.key) ||
-            a.settings.size() != b.settings.size())
-        {
-            return false;
-        }
-
-        for (size_t i = 0; i < a.settings.size(); i++)
-        {
-            if (!(std::fabs(a.settings[i] - b.settings[i]) <= tolerance))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    };
-
-    return std::equal(sorted[0].begin(), sorted[0].end(), sorted[1].begin(), sorted[1].end(), near);
-}
-
-bool PassComparison::Start::operator<(const Start& other) const
-{
-    return std::tie(at, channel, key, settings) < std::tie(other.at, other.channel, other.key, other.settings);
-}
-
-bool PassComparison::Start::operator==(const Start& other) const
-{
-    return std::tie(at, channel, key, settings) == std::tie(other.at, other.channel, other.key, other.settings);
 }
 
 } // namespace agblib::agb

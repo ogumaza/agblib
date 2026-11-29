@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "seqlib/midi/performance.h"
+#include "seqlib/sf2/units.h"
 #include "xsflib/bytes.h"
 
 #include "agblib/agb/gba.h"
@@ -70,9 +71,13 @@ using agblib::mp2k::Voice;
 using agblib::sequence_export::agb::BankProgram;
 using agblib::sequence_export::agb::ConvertSettings;
 using agblib::sequence_export::agb::FixedBendValue;
+using agblib::sequence_export::agb::FullLevelsWarning;
 using agblib::sequence_export::agb::kDrumBank;
 using agblib::sequence_export::agb::kDrumChannel;
+using agblib::sequence_export::agb::LevelLaw;
+using agblib::sequence_export::agb::LevelLawOf;
 using agblib::sequence_export::agb::LevelsToControllers;
+using agblib::sequence_export::agb::LevelTally;
 using agblib::sequence_export::agb::MelodicChannel;
 using agblib::sequence_export::agb::MidiFile;
 using agblib::sequence_export::agb::MidiTrack;
@@ -83,6 +88,7 @@ using agblib::sequence_export::agb::SongNumber;
 using agblib::sequence_export::agb::SongReport;
 using agblib::sequence_export::agb::SongStem;
 using agblib::sequence_export::agb::SquareRootValue;
+using agblib::sequence_export::agb::TrackLevels;
 namespace cc = seqlib::midi::cc;
 
 namespace
@@ -106,6 +112,12 @@ constexpr double kLevelTolerance = 1;
 
 // The level in dB that LevelsRepeat() takes a quieter side at.
 constexpr double kQuietestSide = -60;
+
+// The level at which the driver plays a side at full scale, and the most that the two levels of a track add up to. The
+// pan moves the track's level from one side to the other in a straight line (Sequencer::TrackLevels), and each side is
+// a byte. The linear law on one channel plays the sum at the mixer's full volume (agb::LevelLawOf()): no track is
+// louder than one channel plays.
+constexpr double kMostSides = 256;
 
 // Returns the layouts of a song's first `count` tracks.
 std::vector<TrackLayout> ScanTracks(const Rom& rom, const DriverInfo& info, const SongHeader& header, int count)
@@ -308,13 +320,15 @@ struct Simulation
     uint16_t sounded_tracks = 0;           // the tracks that made a sound (Sequencer::SoundedTracks())
 };
 
-void TrackControllers(int left, int right, bool psg, const DriverInfo& info, int& cc10, int& cc11);
+double TrackControllers(int left, int right, bool psg, const DriverInfo& info, const LevelLaw& law, int& cc10,
+                        int& cc11);
 
 // Works out the levels of each PSG note on the console's channels. The MIDI file plays a PSG note at the level that its
 // velocity and the track's controllers set, from 0 to 15, times the zone envelope at the full level of 15 (see
-// TrackControllers() and ZoneLevel()). The hardware plays it at the whole number from 0 to 15 that the driver's
-// envelope gives, and the wave channel at NR32's levels (see WaveLevel()). The levels count from the frame in which the
-// note starts up to the end of its sound, but not in its echo.
+// TrackControllers() and ZoneLevel()). The controllers here follow the sin/cos law. The linear law gives the side that
+// a note plays on the same level, within the rounding of CC11. The hardware plays it at the whole number from 0 to 15
+// that the driver's envelope gives, and the wave channel at NR32's levels (see WaveLevel()). The levels count from the
+// frame in which the note starts up to the end of its sound, but not in its echo.
 std::map<size_t, PsgPower> PsgPowers(const Rom& rom, const DriverInfo& info, const Simulation& sim)
 {
     struct Part
@@ -386,7 +400,7 @@ std::map<size_t, PsgPower> PsgPowers(const Rom& rom, const DriverInfo& info, con
 
             Part& part = *parts[n];
             int cc10 = 64, cc11 = 0;
-            TrackControllers(levels[size_t(part.track)].first, levels[size_t(part.track)].second, true, info, cc10,
+            TrackControllers(levels[size_t(part.track)].first, levels[size_t(part.track)].second, true, info, {}, cc10,
                              cc11);
             const double side = cc11 * cc11 / (127.0 * 127.0) * (cc10 == 64 ? 1 : std::numbers::sqrt2);
             const double counts = (f - part.on) * 16.0 / 15;
@@ -485,10 +499,15 @@ struct Note
     int sound_channel = -1;       // with a MIDI channel for each sound channel, the driver's channel that plays it
     uint64_t stop = 0;            // with a MIDI channel for each sound channel, where the driver stops its sound, or 0
     uint32_t command = 0;         // the address of the note's first byte
+    uint32_t voice = 0;           // the voice that plays it, after a key split or a drum kit
     int channel = -1;            // with a MIDI channel for each track, the first of the driver's channels that plays it
     int gate = 0;                // its command's length in ticks, or 0 for a tied note
     std::optional<uint64_t> cut; // with a MIDI channel for each track, where a later note took a channel it held
-    PsgPower power;              // for a PSG note, its levels on each of the driver's channels that play it, added up
+    std::optional<uint64_t> taken_at; // with a MIDI channel for each track, where a later note took the last of its
+                                      // channels, held or in its release
+    int channels = 1;                 // the driver's channels that it started on
+    int ended = 0;                    // those whose sound has ended
+    PsgPower power; // for a PSG note, its levels on each of the driver's channels that play it, added up
 };
 
 // Adds the levels of the PSG note that note on `a` starts to those of `n`. `a` is one of the actions in `sim`.
@@ -550,6 +569,7 @@ Note NoteFrom(const Rom& rom, const Action& a)
     n.play_key = a.play_key;
     n.on = a.tick;
     n.command = a.command;
+    n.voice = a.voice;
     n.gate = a.gate;
 
     return n;
@@ -642,6 +662,7 @@ Notes CollectNotes(const Rom& rom, const Simulation& sim, const SongPlan& plan, 
                 n.level += a.velocity;
                 n.velocity = std::min(127, n.level);
                 n.voices++;
+                n.channels++;
                 AddPower(n, sim, a);
                 held[size_t(a.channel)] = same_key;
                 last[size_t(a.channel)] = same_key;
@@ -694,6 +715,13 @@ Notes CollectNotes(const Rom& rom, const Simulation& sim, const SongPlan& plan, 
                 if (a.taken && index >= 0)
                 {
                     notes[size_t(index)].taken = true;
+                }
+
+                // The note's sound stops with its last channel's. Where a later note takes that channel, the note
+                // stops there, held or in its release.
+                if (index >= 0 && ++notes[size_t(index)].ended == notes[size_t(index)].channels && a.taken)
+                {
+                    notes[size_t(index)].taken_at = a.tick;
                 }
                 let_go(a.channel, a.tick);
             }
@@ -1158,21 +1186,23 @@ std::vector<PitchPoint> PitchPoints(const Simulation& sim, const std::vector<Not
 // plays at those levels. A mono mixer plays it at their average on both sides. A PSG note plays on one side alone where
 // that side is at least twice the other, or else on both. The driver's CgbPan decides that, here for a note at full
 // velocity and without a drum kit's pan. Each side that the note plays on gets the level of the centre: the average of
-// the two. When both levels are 0, only CC11 changes.
-void TrackControllers(int left, int right, bool psg, const DriverInfo& info, int& cc10, int& cc11)
+// the two. When both levels are 0, only CC11 changes. The controllers follow `law`. Returns the level of
+// LevelsToControllers.
+double TrackControllers(int left, int right, bool psg, const DriverInfo& info, const LevelLaw& law, int& cc10,
+                        int& cc11)
 {
     const double centre = (left + right) / 2.0;
     if (!psg)
     {
-        LevelsToControllers(info.mono ? centre : left, info.mono ? centre : right, cc10, cc11);
-        return;
+        return LevelsToControllers(info.mono ? centre : left, info.mono ? centre : right, law, cc10, cc11);
     }
 
     const int note_right = std::min((127 * 128 * right) >> 14, 255);
     const int note_left = std::min((127 * (info.camelot_sequencer ? 128 : 127) * left) >> 14, 255);
     const bool right_only = note_right >= note_left && note_right / 2 >= note_left;
     const bool left_only = note_right < note_left && note_left / 2 >= note_right;
-    LevelsToControllers(right_only ? 0 : centre, left_only ? 0 : centre, cc10, cc11);
+
+    return LevelsToControllers(right_only ? 0 : centre, left_only ? 0 : centre, law, cc10, cc11);
 }
 
 // A controller's value on a track from a tick on.
@@ -1193,9 +1223,10 @@ struct ControlPoint
 // if they haven't changed. `loop_from` is the first tick on the loop-start marker. The driver rounds each side's level
 // to a byte. At a low volume, the rounding changes the ratio between them. CC10 can therefore change where the loop
 // sets the volume alone. `actions` contains the model's actions and the settings that LoopEndSettings() moves to the
-// loop's start.
+// loop's start. The controllers follow `law`, and `levels` takes the tally of each track's levels.
 std::vector<ControlPoint> LevelPoints(const std::vector<Action>& actions, const std::vector<Note>& notes,
-                                      const SongPlan& plan, uint64_t loop_from, const DriverInfo& info)
+                                      const SongPlan& plan, uint64_t loop_from, const DriverInfo& info,
+                                      const LevelLaw& law, std::array<LevelTally, kMaxTracks>& levels)
 {
     std::vector<ControlPoint> points;
     for (int t = 0; t < kMaxTracks; t++)
@@ -1244,7 +1275,7 @@ std::vector<ControlPoint> LevelPoints(const std::vector<Action>& actions, const 
             before_loop = before_loop && !again;
 
             int pan = cc10 < 0 ? 64 : cc10, expression = cc11 < 0 ? 0 : cc11;
-            TrackControllers(left, right, psg, info, pan, expression);
+            levels[size_t(t)].Add(TrackControllers(left, right, psg, info, law, pan, expression));
             if (pan != cc10 || again)
             {
                 points.push_back({tick, t, cc::kPan, pan});
@@ -1640,7 +1671,8 @@ bool LevelsRepeat(const Rom& rom, const DriverInfo& info, const Simulation& sim,
     const std::vector<Action> loop_end = LoopEndSettings(sim, plan);
     actions.insert(actions.end(), loop_end.begin(), loop_end.end());
     const std::vector<Note> notes = CollectNotes(rom, sim, plan, ~uint32_t(0)).notes;
-    const std::vector<ControlPoint> points = LevelPoints(actions, notes, plan, plan.loop_start, info);
+    std::array<LevelTally, kMaxTracks> unused;
+    const std::vector<ControlPoint> points = LevelPoints(actions, notes, plan, plan.loop_start, info, {}, unused);
 
     const uint64_t length = plan.loop_end - plan.loop_start;
     const auto place = [&](const StartLevels& s)
@@ -1725,10 +1757,10 @@ MidiTrack& AddConductor(MidiFile& midi, const std::string& title, const std::str
 
 // Adds a MIDI track for each of the song's tracks that plays notes. Each one plays on the MIDI channel that `channel`
 // gives it. With a shared SoundFont, each program change selects the bank and program of the preset that `presets`
-// gives for it.
+// gives for it. The levels follow `law`, and `levels` takes their tally by the MIDI file's tracks.
 void AddSongTracks(MidiFile& midi, const Simulation& sim, const SongPlan& plan, std::vector<Note> notes,
                    const std::array<int, kMaxTracks>& channel, const Presets* presets, int reverb, uint64_t loop_from,
-                   const DriverInfo& info)
+                   const DriverInfo& info, const LevelLaw& law, TrackLevels& levels)
 {
     std::array<bool, kMaxTracks> plays = {};
     for (const Note& n : notes)
@@ -1737,10 +1769,13 @@ void AddSongTracks(MidiFile& midi, const Simulation& sim, const SongPlan& plan, 
     }
 
     std::array<MidiTrack*, kMaxTracks> track = {};
+    std::array<size_t, kMaxTracks> place = {}; // each track's place in the MIDI file
+    size_t added = 0;
     for (int t = 0; t < kMaxTracks; t++)
     {
         if (plays[size_t(t)])
         {
+            place[size_t(t)] = ++added;
             track[size_t(t)] = &midi.AddTrack();
             track[size_t(t)]->Name(seqlib::midi::DefaultTrackName(t));
             track[size_t(t)]->SetEnd(uint32_t(plan.end));
@@ -1761,11 +1796,20 @@ void AddSongTracks(MidiFile& midi, const Simulation& sim, const SongPlan& plan, 
         }
     }
 
-    for (const ControlPoint& p : LevelPoints(actions, notes, plan, loop_from, info))
+    std::array<LevelTally, kMaxTracks> tallies;
+    for (const ControlPoint& p : LevelPoints(actions, notes, plan, loop_from, info, law, tallies))
     {
         if (track[size_t(p.track)])
         {
             track[size_t(p.track)]->Control(uint32_t(p.tick), channel[size_t(p.track)], p.controller, p.value);
+        }
+    }
+
+    for (int t = 0; t < kMaxTracks; t++)
+    {
+        if (track[size_t(t)])
+        {
+            levels.Add(place[size_t(t)], tallies[size_t(t)]);
         }
     }
 
@@ -1856,10 +1900,10 @@ Value SettingAt(const std::map<uint64_t, Value>& changes, uint64_t tick, Value f
 // takes the note's program and the levels and pitch of the note's track. The channel follows them until the sound
 // channel's sound stops. An All Sound Off cuts off the note's release there. A PSG channel's levels follow the PSG's
 // rule (see TrackControllers()). With a shared SoundFont, each program change selects the bank and program of the
-// preset that `presets` gives for it.
-void WriteVoiceChannel(MidiTrack& mt, int ch, const std::vector<const Note*>& notes, const TrackSettings& settings,
-                       const Presets* presets, const SongPlan& plan, uint64_t loop_from, int reverb,
-                       const DriverInfo& info)
+// preset that `presets` gives for it. The levels follow `law`. Returns their tally.
+LevelTally WriteVoiceChannel(MidiTrack& mt, int ch, const std::vector<const Note*>& notes,
+                             const TrackSettings& settings, const Presets* presets, const SongPlan& plan,
+                             uint64_t loop_from, int reverb, const DriverInfo& info, const LevelLaw& law)
 {
     // The channel's settings, written only where they change or are unknown, and its pitch offsets. The offsets wait
     // for the bend range.
@@ -1867,11 +1911,12 @@ void WriteVoiceChannel(MidiTrack& mt, int ch, const std::vector<const Note*>& no
     std::optional<int> pan, expression;
     std::optional<int> pitch = 0;
     std::vector<std::pair<uint64_t, int>> offsets;
+    LevelTally tally;
 
     auto set_levels = [&](uint64_t tick, Levels levels, bool psg)
     {
         int cc10 = pan.value_or(64), cc11 = expression.value_or(0);
-        TrackControllers(levels.first, levels.second, psg, info, cc10, cc11);
+        tally.Add(TrackControllers(levels.first, levels.second, psg, info, law, cc10, cc11));
         if (pan != cc10)
         {
             mt.Control(uint32_t(tick), ch, cc::kPan, cc10);
@@ -1964,15 +2009,19 @@ void WriteVoiceChannel(MidiTrack& mt, int ch, const std::vector<const Note*>& no
     {
         mt.PitchBend(uint32_t(tick), ch, FixedBendValue(value, 256, std::max(range, 1)));
     }
+
+    return tally;
 }
 
 // Adds a MIDI track for each of the driver's sound channels that plays notes, in the order of the MIDI channels that
-// `sound` gives them. Each track is named after its sound channel.
+// `sound` gives them. Each track is named after its sound channel. The levels follow `law`, and `levels` takes their
+// tally by the MIDI file's tracks.
 void AddVoiceTracks(MidiFile& midi, const Simulation& sim, const SongPlan& plan, const std::vector<Note>& notes,
                     const std::array<int, kMidiChannels>& sound, const Presets* presets, int reverb, uint64_t loop_from,
-                    const DriverInfo& info)
+                    const DriverInfo& info, const LevelLaw& law, TrackLevels& levels)
 {
     const TrackSettings settings = SettingsOf(sim, plan);
+    size_t track = 0; // the MIDI file's last track
     for (int ch = 0; ch < kMidiChannels; ch++)
     {
         if (sound[size_t(ch)] < 0)
@@ -1993,7 +2042,7 @@ void AddVoiceTracks(MidiFile& midi, const Simulation& sim, const SongPlan& plan,
         MidiTrack& mt = midi.AddTrack();
         mt.Name(SoundChannelName(sound[size_t(ch)]));
         mt.SetEnd(uint32_t(plan.end));
-        WriteVoiceChannel(mt, ch, mine, settings, presets, plan, loop_from, reverb, info);
+        levels.Add(++track, WriteVoiceChannel(mt, ch, mine, settings, presets, plan, loop_from, reverb, info, law));
     }
 }
 
@@ -2128,7 +2177,7 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     }
 
     // The SoundFont's presets, in the song's file or the shared one.
-    SoundfontBuilder own(rom, info, settings.psg_exclusive);
+    SoundfontBuilder own(rom, info, settings.psg_exclusive, settings.linear_pans);
     SoundfontBuilder& sf = shared ? *shared : own;
     const Presets presets = AddPresets(sf, header, collected.notes, shared != nullptr);
     for (int program : presets.missing)
@@ -2172,13 +2221,25 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     MidiTrack& conductor = AddConductor(midi, title, about, framed ? std::vector<TempoChange>() : map, plan);
 
     const uint64_t loop_from = LoopFrom(plan, framed);
+    const LevelLaw law = LevelLawOf(settings, kMostSides);
+    TrackLevels levels;
     if (settings.voice_channels)
     {
-        AddVoiceTracks(midi, sim, plan, collected.notes, sound, shared_presets, reverb, loop_from, info);
+        AddVoiceTracks(midi, sim, plan, collected.notes, sound, shared_presets, reverb, loop_from, info, law, levels);
     }
     else
     {
-        AddSongTracks(midi, sim, plan, collected.notes, channel, shared_presets, reverb, loop_from, info);
+        AddSongTracks(midi, sim, plan, collected.notes, channel, shared_presets, reverb, loop_from, info, law, levels);
+    }
+
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
     }
 
     // The song's SoundFont, unless the presets go in a shared one.
@@ -2192,6 +2253,24 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
                                       files ? &files->midi : nullptr, files ? &files->sf2 : nullptr);
 
     return report;
+}
+
+// How far the release of note `n` has fallen where a later note takes its channel, in decibels, at the pace of the
+// release of its voice's SoundFont zone (EnvelopeFor): kEnvelopeFallDb over the zone's release time. The fall counts
+// from the note's end in the MIDI file. A note without a take, or one that a later note cuts short, has fallen 0 dB.
+float TakenFallDb(const Rom& rom, const DriverInfo& info, const std::vector<TempoChange>& map, const Note& n)
+{
+    if (!n.taken_at || *n.taken_at <= n.off)
+    {
+        return 0.0f;
+    }
+
+    Voice voice;
+    ReadVoice(rom, n.voice, voice);
+    const double release_seconds = std::exp2(EnvelopeFor(info, voice).release / 1200.0);
+    const double seconds = TickSeconds(map, *n.taken_at) - TickSeconds(map, n.off);
+
+    return float(seqlib::sf2::kEnvelopeFallDb * seconds / release_seconds);
 }
 
 // The stretches of each track's commands, from the commands that the model reports. A stretch begins at a track's first
@@ -2421,8 +2500,10 @@ Performance PerformSong(const Rom& rom, const DriverInfo& info, int song, const 
         const uint32_t id = uint32_t(perf.note_commands.size()) + 1;
         const uint32_t offset = n.command - perf.base;
         perf.note_commands.push_back({offset, agb::StretchOf(perf.stretches[size_t(n.track)], offset, uint32_t(n.on))});
-        perf.note_channels.push_back(
-            {int8_t(n.channel), uint8_t(n.psg), n.cut ? std::optional<uint32_t>(uint32_t(*n.cut)) : std::nullopt});
+        perf.note_channels.push_back({int8_t(n.channel), uint8_t(n.psg),
+                                      n.cut ? std::optional<uint32_t>(uint32_t(*n.cut)) : std::nullopt,
+                                      n.taken_at ? std::optional<uint32_t>(uint32_t(*n.taken_at)) : std::nullopt,
+                                      TakenFallDb(rom, info, map, n)});
 
         ntdlib::sequence_export::TrackEvent on;
         on.tick = uint32_t(n.on);

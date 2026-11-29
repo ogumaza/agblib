@@ -39,6 +39,7 @@ namespace agblib::krawall
 {
 
 using agblib::agb::Rom;
+using ntdlib::krawall::Traits;
 
 using agb::kFreeSpaceMargin;
 using agb::kLargestRom;

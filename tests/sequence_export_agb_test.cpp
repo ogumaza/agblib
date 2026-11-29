@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // Unit tests for what the GBA's conversions share: safe file names, the SoundFont writer, the SFZ files, the banks of a
-// song's programs and the beat grid.
+// song's programs, the beat grid and the levels for a mixer that pans linearly.
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +23,8 @@
 #include "xsflib/testing/near.h"
 
 #include "agblib/sequence_export/agb/beat_grid.h"
+#include "agblib/sequence_export/agb/midi.h"
+#include "agblib/sequence_export/agb/psg.h"
 #include "agblib/sequence_export/agb/settings.h"
 #include "agblib/sequence_export/agb/sf2.h"
 #include "agblib/sequence_export/agb/sfz.h"
@@ -560,6 +562,41 @@ void TestBeatGridMarker()
     SEQLIB_CHECK(Near(grid.Marker(93), 3.5, 1e-6));
 }
 
+// The levels for a mixer that pans linearly, such as the DS's sound unit. Its channel plays the left side at
+// (128 - pan) / 128 of its volume and the right at pan / 128 (GBATEK, "DS Sound Channels"). The law takes the sum of a
+// voice's two levels against the full volume of its channels, each at one side's full scale, kFifoLevel. On one
+// channel, a voice at the centre whose sides each play `level` takes twice `level`: the channel plays each side at
+// `level`. On two channels, it takes `level`, as by the sin/cos law, and the two channels together play each side at
+// `level`. MP2K's side of 256 gives a full level of 256 on one channel. A zone's pan takes the position of the pan
+// 128 x right / (left + right), the step of 1/63 of RP-036 from the centre. The reference gains follow from seqlib's
+// kLoudestCentred and the sine and cosine of the centre.
+void TestLinearLevels()
+{
+    ConvertSettings linear;
+    linear.linear_pans = true;
+    ConvertSettings two = linear;
+    two.linear_channels = 2;
+    const LevelLaw sin_cos_law = LevelLawOf(ConvertSettings{}, kFifoLevel);
+    const LevelLaw one_law = LevelLawOf(linear, kFifoLevel);
+    const LevelLaw two_law = LevelLawOf(two, kFifoLevel);
+
+    SEQLIB_CHECK(!sin_cos_law.linear);
+    SEQLIB_CHECK(linear.linear_channels == 1);
+    SEQLIB_CHECK(one_law.linear && one_law.full == 128);
+    SEQLIB_CHECK(two_law.linear && two_law.full == 256);
+    SEQLIB_CHECK(LevelLawOf(linear, 256).full == 256);
+    SEQLIB_CHECK(Near(CentredLevel(sin_cos_law, 0.75), 0.75, 1e-12));
+    SEQLIB_CHECK(Near(CentredLevel(one_law, 0.25), 0.5, 1e-12));
+    SEQLIB_CHECK(Near(CentredLevel(two_law, 0.75), 0.75, 1e-12));
+    SEQLIB_CHECK(LinearSidesPan(1, 0) == -500);
+    SEQLIB_CHECK(LinearSidesPan(0, 1) == 500);
+    SEQLIB_CHECK(LinearSidesPan(1, 1) == 0);
+    SEQLIB_CHECK(LinearSidesPan(3, 1) == -254);
+    SEQLIB_CHECK(LinearSidesPan(0, 0) == 0);
+    SEQLIB_CHECK(Near(ReferenceGain(), -29.42, 0.01));
+    SEQLIB_CHECK(Near(CentredReferenceGain(), -30.10, 0.01));
+}
+
 // Runs every test. Returns the exit code.
 int RunTests()
 {
@@ -577,6 +614,7 @@ int RunTests()
     TestBeatGridTempoChange();
     TestBeatGridWholeUnits();
     TestBeatGridMarker();
+    TestLinearLevels();
 
     return seqlib::testing::Summary("sequence_export_agb");
 }

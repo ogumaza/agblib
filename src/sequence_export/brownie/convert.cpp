@@ -80,10 +80,14 @@ using agblib::sequence_export::agb::BeatTicks;
 using agblib::sequence_export::agb::BendRangeFor;
 using agblib::sequence_export::agb::ChannelWriter;
 using agblib::sequence_export::agb::FramePlan;
+using agblib::sequence_export::agb::FullLevelsWarning;
 using agblib::sequence_export::agb::kBeatQuarterTicks;
 using agblib::sequence_export::agb::kFifoLevel;
 using agblib::sequence_export::agb::kPsgLevelPerVolume;
 using agblib::sequence_export::agb::kSmallBend;
+using agblib::sequence_export::agb::LevelLaw;
+using agblib::sequence_export::agb::LevelLawOf;
+using agblib::sequence_export::agb::LevelTally;
 using agblib::sequence_export::agb::MelodicChannel;
 using agblib::sequence_export::agb::MidiFile;
 using agblib::sequence_export::agb::MidiTrack;
@@ -96,6 +100,7 @@ using agblib::sequence_export::agb::PsgScaleOf;
 using agblib::sequence_export::agb::PsgSemitones;
 using agblib::sequence_export::agb::SongNumber;
 using agblib::sequence_export::agb::SongStem;
+using agblib::sequence_export::agb::TrackLevels;
 using agblib::sequence_export::agb::WaveShare;
 namespace
 {
@@ -871,13 +876,14 @@ int BendRange(const std::vector<Note>& notes)
 }
 
 // Writes channel `c`'s notes `notes` on its MIDI channel, with its program and controllers where they change.
-// `loop_start` is the tick of the loop's start, or 0. `tick` gives the tick of a frame on the channel.
-void WriteChannel(MidiTrack& mt, int c, const std::vector<Note>& notes, uint32_t loop_start,
-                  const std::function<uint32_t(double)>& tick)
+// `loop_start` is the tick of the loop's start, or 0. `tick` gives the tick of a frame on the channel. The levels
+// follow `law`. Returns their tally.
+LevelTally WriteChannel(MidiTrack& mt, int c, const std::vector<Note>& notes, uint32_t loop_start,
+                        const std::function<uint32_t(double)>& tick, const LevelLaw& law)
 {
     const int ch = MelodicChannel(c);
     const int range = BendRange(notes);
-    ChannelWriter writer(mt, ch, notes[0].program, NumberedPreset(notes[0].program), range, loop_start);
+    ChannelWriter writer(mt, ch, notes[0].program, NumberedPreset(notes[0].program), range, loop_start, false, law);
     for (const Note& n : notes)
     {
         const uint32_t on = tick(n.on);
@@ -919,12 +925,16 @@ void WriteChannel(MidiTrack& mt, int c, const std::vector<Note>& notes, uint32_t
 
         writer.Note(on, off, std::clamp(n.key, 0, 127));
     }
+
+    return writer.Levels();
 }
 
 // Writes the MIDI file: a conductor track with the tempo map, then a track for each channel that plays notes. Each
-// event goes on the song's beat, or with `frame_timing`, on the frame the driver plays it in.
+// event goes on the song's beat, or with `frame_timing`, on the frame the driver plays it in. The levels follow `law`,
+// and `levels` takes their tally by the MIDI file's tracks.
 MidiFile MidiOf(const std::string& title, const std::string& about, Revision revision, const Simulation& sim,
-                const BeatGrid& grid, bool frame_timing, const std::array<std::vector<Note>, kChannelCount>& notes)
+                const BeatGrid& grid, bool frame_timing, const std::array<std::vector<Note>, kChannelCount>& notes,
+                const LevelLaw& law, TrackLevels& levels)
 {
     const BeatTicks ticks(grid, frame_timing);
     const FramePlan& plan = sim.plan;
@@ -935,6 +945,7 @@ MidiFile MidiOf(const std::string& title, const std::string& about, Revision rev
     // The loop's start, from which each channel writes its settings again, unless the loop starts with the song.
     const uint32_t loop_start = plan.loops ? ticks.Marker(plan.loop_start) : 0;
 
+    size_t track = 0; // the MIDI file's last track
     for (int c = 0; c < kChannelCount; c++)
     {
         const std::vector<Note>& list = notes[size_t(c)];
@@ -952,7 +963,7 @@ MidiFile MidiOf(const std::string& title, const std::string& about, Revision rev
         MidiTrack& mt = midi.AddTrack();
         mt.Name(TrackName(revision, c));
         mt.SetEnd(end);
-        WriteChannel(mt, c, list, loop_start, tick);
+        levels.Add(++track, WriteChannel(mt, c, list, loop_start, tick, law));
     }
 
     return midi;
@@ -1040,7 +1051,18 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
                   rom.Title().c_str(), rom.GameCode().c_str(), song, unsigned(SongAddress(rom, info, song)),
                   settings.program.c_str());
     const std::string stem = SongStem(settings, number);
-    const MidiFile midi = MidiOf(title, about, info.revision, sim, grid, settings.frame_timing, notes);
+    const LevelLaw law = LevelLawOf(settings, kFifoLevel);
+    TrackLevels levels;
+    const MidiFile midi = MidiOf(title, about, info.revision, sim, grid, settings.frame_timing, notes, law, levels);
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
+    }
 
     // The song's SoundFont, unless the instruments go in a shared one.
     SoundfontBuilder sf(rom, uint32_t(info.mix_rate));

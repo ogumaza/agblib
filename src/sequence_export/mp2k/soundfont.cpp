@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/midi/builder.h"
 #include "seqlib/sf2/units.h"
 
 #include "agblib/agb/gba.h"
@@ -58,6 +59,7 @@ using agblib::sequence_export::agb::kMiddleC;
 using agblib::sequence_export::agb::kNoiseSequenceRate;
 using agblib::sequence_export::agb::kSilent;
 using agblib::sequence_export::agb::LengthenLoop;
+using agblib::sequence_export::agb::LinearSidesPan;
 using agblib::sequence_export::agb::Looped;
 using agblib::sequence_export::agb::MakeInstrument;
 using agblib::sequence_export::agb::MakePreset;
@@ -179,9 +181,10 @@ struct Part
 // Returns the pan of a zone that plays a drum kit's voice at pan `rhythm_pan`, from -128 to 127. The driver multiplies
 // a note's right level by 128 + rhythm_pan and its left level by 127 - rhythm_pan. Camelot's sequencer uses
 // 128 - rhythm_pan on the left. Every other note plays at a pan of 0. CC10 leaves out the factors at that pan. The zone
-// gives the ratio of the drum's factors to theirs. A PSG channel plays on one side alone where that side's level is at
-// least twice the other's (CgbPan). It plays in the middle otherwise.
-int RhythmZonePan(const DriverInfo& info, int rhythm_pan, bool psg)
+// gives the ratio of the drum's factors to theirs, by the sin/cos law or with `linear`, for a mixer that pans linearly.
+// A PSG channel plays on one side alone where that side's level is at least twice the other's (CgbPan). It plays in
+// the middle otherwise.
+int RhythmZonePan(const DriverInfo& info, int rhythm_pan, bool psg, bool linear)
 {
     const int centre = info.camelot_sequencer ? 128 : 127;
     const int left = centre - rhythm_pan;
@@ -191,11 +194,15 @@ int RhythmZonePan(const DriverInfo& info, int rhythm_pan, bool psg)
         return right / 2 >= left ? 500 : (left / 2 >= right ? -500 : 0);
     }
 
-    return SidesPan(left / double(centre), right / 128.0);
+    return linear ? LinearSidesPan(left / double(centre), right / 128.0)
+                  : SidesPan(left / double(centre), right / 128.0);
 }
 
 // The attenuation in centibels that halves a sound's power: 3.01 dB.
 constexpr double kHalfPower = 30.103;
+
+// The attenuation in centibels that halves a sound's amplitude: 6.02 dB.
+constexpr double kHalfAmplitude = 60.206;
 
 // The default modulator from CC91 to the reverb send (SoundFont 2.04, section 8.4.8) with an amount of 0. A zone that
 // contains it gets no reverb at any value of CC91.
@@ -204,19 +211,21 @@ constexpr sf2::Modulator kNoReverb = {sf2::kController | 91, sf2::kReverbEffects
 
 // Adds a zone for each part that plays `voice` with SoundFont sample `sample`, with the drum kit's pan `rhythm_pan`.
 // With `exclusive`, a PSG voice with a slow release gets the exclusive class of its channel (see SoundfontBuilder()).
+// With `linear`, the pan is for a mixer that pans linearly.
 void AddParts(const DriverInfo& info, const Voice& voice, int sample, bool loops, const std::vector<Part>& parts,
-              int rhythm_pan, bool exclusive, sf2::Instrument& instrument)
+              int rhythm_pan, bool exclusive, bool linear, sf2::Instrument& instrument)
 {
     // The samples contain the levels of the sample and PSG channels (see DirectLevel() and PsgLevel()).
     const int psg = voice.PsgChannel();
     const VolumeEnvelope env = EnvelopeFor(info, voice);
     const int exclusive_class = exclusive && psg && env.release > kExclusiveRelease ? psg : 0;
-    const int pan = RhythmZonePan(info, rhythm_pan, psg != 0);
+    const int pan = RhythmZonePan(info, rhythm_pan, psg != 0, linear);
 
     // A PSG channel on one side alone plays that side at the level that each side gets in the middle. Under the RP-036
-    // pan law, a zone on one side alone plays 3 dB louder there than in the middle. The zone of such a PSG drum takes
-    // those 3 dB off as attenuation.
-    const sf2::ZoneAttenuation side = psg && pan ? sf2::ToZoneAttenuation(kHalfPower) : sf2::ZoneAttenuation{};
+    // pan law, a zone on one side alone plays 3 dB louder there than in the middle. A mixer that pans linearly plays it
+    // 6 dB louder. The zone of such a PSG drum takes those decibels off as attenuation.
+    const sf2::ZoneAttenuation side =
+        psg && pan ? sf2::ToZoneAttenuation(linear ? kHalfAmplitude : kHalfPower) : sf2::ZoneAttenuation{};
     for (const Part& part : parts)
     {
         sf2::Zone z;
@@ -292,6 +301,18 @@ int AddSample(Sf2File& file, std::map<Key, int>& cache, const Key& key, sf2::Sam
 }
 
 } // namespace
+
+// The MIDI file gives a track at the driver's levels l and r on the sides (out of 128) the controllers of
+// LevelsToControllers(). A SoundFont player then plays each side at l / 128 / kLoudestCentred of the zone's sample. The
+// driver plays a sample channel's side at l / 256 of the sample, and Camelot's mixer at 9/8 of that. The samples
+// contain the rest of the sample channel's level (DirectLevel()), and the PSG's levels against it (PsgLevel()).
+double ReferenceGain(const DriverInfo& info)
+{
+    const double files = 1.0 / (128 * seqlib::midi::kLoudestCentred);
+    const double driver = info.camelot_mixer ? 1.0 / 256 * 9 / 8 : 1.0 / 256;
+
+    return 200 * std::log10(files / driver);
+}
 
 VolumeEnvelope EnvelopeFor(const DriverInfo& info, const Voice& voice)
 {
@@ -427,8 +448,8 @@ std::vector<int16_t> RenderSynth(const Rom& rom, const DriverInfo& info, Synth s
     return out;
 }
 
-SoundfontBuilder::SoundfontBuilder(const Rom& rom, const DriverInfo& info, bool psg_exclusive)
-    : rom_(rom), info_(info), psg_exclusive_(psg_exclusive)
+SoundfontBuilder::SoundfontBuilder(const Rom& rom, const DriverInfo& info, bool psg_exclusive, bool linear_pans)
+    : rom_(rom), info_(info), psg_exclusive_(psg_exclusive), linear_pans_(linear_pans)
 {
 }
 
@@ -552,7 +573,7 @@ void SoundfontBuilder::AddSynthKey(int instrument, uint32_t address, int key)
     {
         const int sample = SynthSample(voice, fixed_key >= 0 ? fixed_key : key);
         AddParts(info_, voice, sample, Looped(file_.samples[size_t(sample)]), {{key, key, 0.0, fixed_key >= 0}}, pan,
-                 false, file_.instruments[size_t(instrument)]);
+                 false, linear_pans_, file_.instruments[size_t(instrument)]);
     }
 }
 
@@ -991,7 +1012,7 @@ bool SoundfontBuilder::AddZone(sf2::Instrument& instrument, const Voice& voice, 
         }
     }
 
-    AddParts(info_, voice, sample, Looped(s), parts, rhythm_pan, psg_exclusive_, instrument);
+    AddParts(info_, voice, sample, Looped(s), parts, rhythm_pan, psg_exclusive_, linear_pans_, instrument);
 
     return true;
 }

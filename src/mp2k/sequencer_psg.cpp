@@ -620,7 +620,7 @@ void Sequencer::WritePsgRegisters(int n, Channel& c)
         if (n == 3)
         {
             // An envelope above 31 requires a wave voice whose sustain is above 16. The driver then reads further past
-            // its table than kWaveVolumes covers, and the model wraps into kWaveVolumes. No song of the test images has
+            // its table than kWaveVolumes covers, and the model wraps into kWaveVolumes. No known song has
             // one. The first volume after a note starts restarts the wave channel.
             WriteSound(at(r.nrx2), 1, kWaveVolumes[c.envelope & 31]);
             if (c.n4 & 0x80)

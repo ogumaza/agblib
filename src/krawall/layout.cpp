@@ -21,6 +21,21 @@
 
 namespace agblib::krawall
 {
+
+using ntdlib::krawall::EncodeSequence;
+using ntdlib::krawall::Instrument;
+using ntdlib::krawall::kInstrumentNotes;
+using ntdlib::krawall::kInstrumentSize;
+using ntdlib::krawall::kNoteOff;
+using ntdlib::krawall::kSampleRelativeNote;
+using ntdlib::krawall::ModuleInfo;
+using ntdlib::krawall::ModulePatterns;
+using ntdlib::krawall::ReadModule;
+using ntdlib::krawall::Region;
+using ntdlib::krawall::Sample;
+using ntdlib::krawall::SequenceCount;
+using ntdlib::krawall::TraitsOf;
+
 namespace
 {
 
@@ -53,7 +68,7 @@ struct CutSequence
 // Reads each module's sequence, by its address.
 std::map<uint32_t, CutSequence> ReadSequences(const Rom& rom, const DriverInfo& info)
 {
-    const Traits traits = TraitsOf(info);
+    const Traits traits = TraitsOf(info.build);
     std::map<uint32_t, CutSequence> sequences;
     for (int s = 0; s < SequenceCount(info); s++)
     {
@@ -148,7 +163,7 @@ void AddNamedInstruments(const Rom& rom, const Rom& source, const DriverInfo& in
     for (const auto& [address, sequence] : sequences)
     {
         ModuleInfo module;
-        if (!ReadModule(source, info.build, sequence.module, module))
+        if (!ReadModule(source.View(), info.build, sequence.module, module))
         {
             continue;
         }
@@ -286,7 +301,7 @@ void AddMapEntries(const Rom& source, const DriverInfo& info, uint32_t address, 
 std::vector<Span> DriverDataOf(const Rom& rom, const DriverInfo& info, const std::map<uint32_t, CutSequence>& sequences)
 {
     DataSpans spans(rom, info);
-    const Rom& source = info.unpacked ? *info.unpacked : rom;
+    const Rom& source = ModulesRom(rom, info);
     spans.Add(info.module_table, 4 * uint64_t(info.table_count));
     if (info.play_table)
     {
@@ -296,7 +311,7 @@ std::vector<Span> DriverDataOf(const Rom& rom, const DriverInfo& info, const std
     for (const uint32_t address : info.modules)
     {
         ModuleInfo module;
-        if (ReadModule(source, info.build, address, module))
+        if (ReadModule(source.View(), info.build, address, module))
         {
             spans.Add(address, ModulePatterns(info.build) + 4 * uint64_t(module.patterns.size()));
         }
@@ -306,7 +321,7 @@ std::vector<Span> DriverDataOf(const Rom& rom, const DriverInfo& info, const std
     for (const auto& [address, of_module] : NotesOf(sequences))
     {
         ModuleInfo module;
-        if (!ReadModule(source, info.build, address, module))
+        if (!ReadModule(source.View(), info.build, address, module))
         {
             continue;
         }
@@ -410,7 +425,7 @@ Layout Cut(const Rom& rom, const DriverInfo& info)
     const std::vector<Span> data = DriverDataOf(rom, info, sequences);
 
     Layout layout;
-    layout.traits = TraitsOf(info);
+    layout.traits = TraitsOf(info.build);
     layout.free = agb::FreeSpaceOf(rom, &reached, reached.Beyond());
     layout.free.filler = agb::FillerRunsOf(rom, reached, kLeastFillerRun);
 

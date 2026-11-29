@@ -61,7 +61,7 @@ Player ArchivePlayer::Load(int song) const
         throw std::invalid_argument("piece " + std::to_string(song) + " doesn't exist");
     }
 
-    Player player(info_.unpacked ? *info_.unpacked : rom_, info_, info_.songs[size_t(song)]);
+    Player player(ModulesRom(rom_, info_), info_, info_.songs[size_t(song)]);
     if (!player.Valid())
     {
         throw std::invalid_argument("piece " + std::to_string(song) + " can't be played");

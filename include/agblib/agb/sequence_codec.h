@@ -70,24 +70,7 @@ bool OverlapsItems(const std::map<uint32_t, Item>& items, const std::map<uint32_
            (after != items.begin() && afters.at(std::prev(after)->first) > at);
 }
 
-// Keeps a sequence whose commands can't be read safely as data, split at the tracks' starts, and says why. `Decoded`
-// is a decoder's result, with the fields `sequence`, `entries`, `opaque` and `reason`.
-template <typename Decoded>
-Decoded OpaqueSequence(std::span<const uint8_t> data, std::span<const uint32_t> starts, std::string reason)
-{
-    Decoded decoded;
-    decoded.opaque = true;
-    decoded.reason = std::move(reason);
-
-    const std::map<uint32_t, uint32_t> items =
-        AppendDataItems(data, {starts.begin(), starts.end()}, decoded.sequence.items);
-    for (const uint32_t start : starts)
-    {
-        decoded.entries.push_back(items.at(start));
-    }
-
-    return decoded;
-}
+using ntdlib::commands::OpaqueSequence;
 
 // Appends the commands that `flow` found in `data` to `items`, from offset `at` on, with the bytes between them as data
 // items. `flow.Items()` gives each command's offset and item, and `flow.After(offset)` the offset after it.

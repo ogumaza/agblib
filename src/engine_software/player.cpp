@@ -12,6 +12,7 @@
 
 #include "agblib/agb/rom.h"
 #include "agblib/engine_software/driver.h"
+#include "agblib/engine_software/known_bugs.h"
 
 namespace agblib::engine_software
 {
@@ -54,7 +55,7 @@ int8_t SlideVolume(int8_t volume, int delta)
 
 } // namespace
 
-Player::Player(const Rom& rom, const DriverInfo& info) : rom_(rom), info_(info)
+Player::Player(const Rom& rom, const DriverInfo& info, xsflib::KnownBugs bugs) : rom_(rom), info_(info), bugs_(bugs)
 {
     SetUp();
 }
@@ -97,12 +98,15 @@ void Player::SetUp()
     manager_step_ = 0;
     manager_target_ = 0;
     output_.assign(info_.FrameSamples(), 0);
+    old_centre_ = 0;
+    old_centre_read_ = false;
+    start_frame_ = false;
     unmodelled_ = 0;
     elapsed_ = 0;
     row_read_ = false;
 }
 
-void Player::Start(int song)
+void Player::Start(int song, bool first_music)
 {
     SetUp();
     const SongStart& start = info_.songs[size_t(song)].start;
@@ -148,6 +152,30 @@ void Player::Start(int song)
     }
 
     PlaySong(song, kSongPlays);
+
+    // The vertical count during the play: a step of the ramp, and a frame with none of the song. The model plays that
+    // frame where the start has `frame_in_start`. The frame routine mixes it from the effect channels, which play no
+    // sound yet. The model doesn't follow a start without effect channels, or a new centre past the old table. A later
+    // start, and the fix of kPowerOnClick, find a built table whose centre entry is 0.
+    if (start.step_in_start)
+    {
+        RampStep();
+    }
+
+    if (start.frame_in_start)
+    {
+        start_frame_ = true;
+        const bool old_table = first_music && bugs_.Plays(kPowerOnClick);
+        if (!old_table)
+        {
+            old_centre_ = 0;
+        }
+
+        if ((old_table && !old_centre_read_) || effects_ == 0)
+        {
+            unmodelled_++;
+        }
+    }
 }
 
 // The driver's music volume (0x08001334): every music channel that plays works out its level again.
@@ -170,7 +198,8 @@ void Player::MarkVolumes()
 }
 
 // The count of music channels (0x08000218), from the set-up's 0: at most 8, with the effect channels after them, and
-// a clip table for the count.
+// a clip table for the count. The set-up stores the new table's centre, then builds the table over the old one from
+// the top down. Until the build reaches the centre, a mix reads the old table's entry there.
 void Player::SetMusicChannels(int count)
 {
     if (count <= music_)
@@ -181,6 +210,9 @@ void Player::SetMusicChannels(int count)
 
     music_ = std::min(count, 8);
     effects_ = std::min(effects_, kMaxRecords - music_);
+    const size_t centre = size_t(ClipTableSize(uint32_t(music_)) / 2);
+    old_centre_read_ = centre < clip_.size();
+    old_centre_ = old_centre_read_ ? clip_[centre] : int8_t(0);
     BuildClipTable();
 }
 
@@ -213,7 +245,11 @@ void Player::PlaySong(int song, uint16_t flags)
         channels_[size_t(c)].flags = kChannelOff;
     }
 
-    // The output's start (0x08000784) clears both buffers and points the mixer at the first.
+    // The output's start (0x08000784) clears both buffers and points the mixer at the first. A flag skips it while the
+    // output is on. In the game, the set-up's effect set (0x08001400) starts the output, and the play's call
+    // (0x08000A8C) does nothing. A clear in the play would erase the frame that a start with `frame_in_start` mixes
+    // before it. The model starts the output in the first play after SetUp() instead. No frame runs between the two,
+    // and the model plays that frame from `old_centre_`, not from the buffers.
     if (!output_on_)
     {
         for (std::vector<int8_t>& buffer : buffers_)
@@ -249,29 +285,46 @@ void Player::Stop()
     patterns_.clear();
 }
 
-void Player::Frame()
+// A step of the manager's ramp of the music volume (0x0802CAC4).
+void Player::RampStep()
 {
-    // The manager's routine of the vertical count (0x0802CEC8): a step of the music volume's ramp (0x0802CAC4), then
-    // the frame routine.
-    if (manager_step_ != 0)
+    if (manager_step_ == 0)
     {
-        int32_t volume = manager_volume_ + manager_step_;
-        if (manager_step_ < 0 ? volume <= manager_target_ : volume >= manager_target_)
-        {
-            volume = manager_target_;
-            manager_step_ = 0;
-        }
-
-        if (volume != manager_volume_)
-        {
-            SetMusicVolume(uint16_t(volume));
-            manager_volume_ = volume;
-        }
+        return;
     }
 
-    RunFrame();
-    const std::vector<int8_t>& buffer = buffers_[size_t(buffer_)];
-    output_.assign(buffer.begin(), buffer.begin() + std::ptrdiff_t(info_.FrameSamples()));
+    int32_t volume = manager_volume_ + manager_step_;
+    if (manager_step_ < 0 ? volume <= manager_target_ : volume >= manager_target_)
+    {
+        volume = manager_target_;
+        manager_step_ = 0;
+    }
+
+    if (volume != manager_volume_)
+    {
+        SetMusicVolume(uint16_t(volume));
+        manager_volume_ = volume;
+    }
+}
+
+void Player::Frame()
+{
+    if (start_frame_)
+    {
+        // The frame that the vertical count mixed during the start. The manager's busy flag (kManagerBusy) skips the
+        // next vertical count, and the vertical blank plays that frame: a sum of 0 at the old table's centre entry.
+        start_frame_ = false;
+        output_.assign(info_.FrameSamples(), old_centre_);
+    }
+    else
+    {
+        // The manager's routine of the vertical count (0x0802CEC8): a step of the music volume's ramp, then the frame
+        // routine.
+        RampStep();
+        RunFrame();
+        const std::vector<int8_t>& buffer = buffers_[size_t(buffer_)];
+        output_.assign(buffer.begin(), buffer.begin() + std::ptrdiff_t(info_.FrameSamples()));
+    }
 
     // The vertical blank's swap (0x08001174): the DMA plays the buffer that the mixer filled, and the mixer fills the
     // other.

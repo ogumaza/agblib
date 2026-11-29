@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-// Module conversion: the model's output -> MIDI file + SoundFont instruments.
+// The conversion of a ROM's Krawall modules: ntdlib's conversion (ntdlib/sequence_export/krawall/convert.h) with the
+// GBA's model of the player, writing a MIDI file and the SoundFont of its instruments.
 
 #pragma once
 
 #include <cstdint>
 #include <vector>
+
+#include "ntdlib/sequence_export/krawall/soundfont.h"
 
 #include "agblib/agb/rom.h"
 #include "agblib/krawall/driver.h"
@@ -19,6 +22,7 @@ using agblib::agb::Rom;
 using agblib::krawall::DriverInfo;
 using agblib::sequence_export::agb::ConvertSettings;
 using agblib::sequence_export::agb::SongReport;
+using ntdlib::sequence_export::krawall::InstrumentSet;
 
 // Works out a module's length, loop and channels the way ConvertSong() does, without writing anything.
 // ConvertSettings::frame_timing has no effect on a module's conversion. The player's ticks fall on samples rather than

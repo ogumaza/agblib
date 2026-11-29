@@ -12,9 +12,12 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "ntdlib/sequence_export/steps/channel_writer.h"
 
 #include "agblib/sequence_export/agb/sf2.h"
 
@@ -89,8 +92,35 @@ constexpr uint32_t NextLfsr(uint32_t lfsr, bool narrow)
     return lfsr;
 }
 
-// The level of a full-scale FIFO sample.
+// The level of a full-scale FIFO sample. The linear law of LevelLawOf() takes it as one side's full scale.
 constexpr int kFifoLevel = 128;
+
+// Returns the gain in centibels at which a SoundFont player plays a conversion's levels, out of kFifoLevel for a
+// full-scale FIFO sample in each side, against the driver: -29.42 cB (ntdlib's steps::ReferenceGain()). A target that
+// plays the files at the driver's level takes the gain off. The linear law on one channel plays the levels at the
+// driver's level, and on two channels each channel plays them at half of it: -60.21 cB.
+inline double ReferenceGain()
+{
+    return ntdlib::sequence_export::steps::ReferenceGain();
+}
+
+// Returns the same for a voice at the centre pan, CC10 = 64, whose level is in CC7, CC11 and its velocity: -30.10 cB.
+// A SoundFont player plays such a voice at sin(π/4) of its level on each side, where a mono mixer plays it at its
+// level.
+inline double CentredReferenceGain()
+{
+    return 200 * std::log10(std::numbers::sqrt2 / 2);
+}
+
+// Returns the level that a MIDI file gives a voice at the centre pan, CC10 = 64, whose sides each play at `level` of
+// kFifoLevel in a mono mixer. The sin/cos law takes `level`, against which such a voice plays at
+// CentredReferenceGain(). The linear law takes the sum of the two sides against its full level (ntdlib's LevelLaw):
+// twice `level` on one channel, and `level` again on two. A level above 1 can't play, and stays at 1 (the MIDI value's
+// limit of 127).
+inline double CentredLevel(const ntdlib::sequence_export::LevelLaw& law, double level)
+{
+    return law.linear ? 2 * level * kFifoLevel / law.full : level;
+}
 
 // The level of a PSG channel at volume v (0-15) on one side, as a full-scale waveform, relative to a full-scale FIFO
 // sample: 2v of kFifoLevel. The GBA mixes them this way with the PSG at 100% and a master volume of 7. The PSG puts out

@@ -14,96 +14,23 @@
 #include <utility>
 #include <vector>
 
+#include "ntdlib/krawall/music_file.h"
 #include "xsflib/bytes.h"
 
-#include "agblib/krawall/unpack.h"
 #include "driver_internal.h"
 
 namespace agblib::krawall
 {
+
+using ntdlib::krawall::MusicFile;
+using ntdlib::krawall::PlaceModule;
+using ntdlib::krawall::ReadMusicFile;
+
 namespace
 {
 
-// A music file of the modified build lists the samples that the game unpacks into RAM before it plays the module: a
-// byte of their count, then a byte for each sample's number in the game's table. The module's data follow, packed, at
-// the next multiple of 4 (see Unpack()). They end with a byte of the instruments' count and one of the patterns'.
-// Before them come the patterns' data, the module's header, the patterns' offsets in the data and the instruments.
-// The game's loader turns the offsets into addresses.
-struct MusicFile
-{
-    uint32_t file = 0;
-    uint32_t samples = 0;      // the samples that it lists
-    std::vector<uint8_t> data; // its module's data, unpacked
-    uint32_t module = 0;       // the module's offset in `data`
-};
-
-// The most bytes of a module's data: EWRAM contains no more.
-constexpr uint32_t kMaxModuleData = 0x40000;
-
-// The counts at the end of a module's data.
-constexpr uint32_t kModuleDataCounts = 2;
-
 // Where detection maps the unpacked modules: at the next multiple of this after the ROM's end.
 constexpr uint32_t kUnpackedAlign = 0x10000;
-
-// Unpacks the music file at `file`. Returns false if it isn't one that the game's loader reads.
-bool ReadMusicFile(const Rom& rom, uint32_t file, MusicFile& music)
-{
-    const uint32_t samples = rom.U8(file);
-    const uint32_t packed = (file + 1 + samples + 3) & ~3u;
-    const uint32_t size = rom.U8(packed) | (rom.U8(packed + 1) << 8) | (rom.U8(packed + 2) << 16);
-    if (!rom.Contains(file, packed + 4 - file) || size < kModifiedPatterns + kModuleDataCounts || size > kMaxModuleData)
-    {
-        return false;
-    }
-
-    std::vector<uint8_t> data;
-    if (!Unpack(rom, packed, data) || data.size() != size)
-    {
-        return false;
-    }
-
-    const uint32_t instruments = data[size - 2];
-    const uint32_t patterns = data[size - 1];
-    const uint32_t tail = 4 * patterns + kModifiedPatterns + kModuleDataCounts + kInstrumentSize * instruments;
-    if (tail > size)
-    {
-        return false;
-    }
-
-    const uint32_t module = size - tail;
-    for (uint32_t p = 0; p < patterns; p++)
-    {
-        if (xsflib::LoadLe32(&data[module + kModifiedPatterns + 4 * p]) >= module)
-        {
-            return false;
-        }
-    }
-
-    music.file = file;
-    music.samples = samples;
-    music.data = std::move(data);
-    music.module = module;
-
-    return true;
-}
-
-// Lays out the module of `music` at `base`. The game's loader does the same at the address that its malloc() gives.
-// The patterns' offsets become addresses, and the header gets the address of the instruments.
-void PlaceModule(MusicFile& music, uint32_t base)
-{
-    uint8_t* data = music.data.data();
-    const uint32_t size = uint32_t(music.data.size());
-    const uint32_t patterns = data[size - 1];
-    for (uint32_t p = 0; p < patterns; p++)
-    {
-        uint8_t* entry = data + music.module + kModifiedPatterns + 4 * p;
-        xsflib::StoreLe32(entry, base + xsflib::LoadLe32(entry));
-    }
-
-    xsflib::StoreLe32(data + music.module + kModuleInstruments,
-                      base + size - kModuleDataCounts - kInstrumentSize * data[size - 2]);
-}
 
 // Finds the music files that words in the ROM point to: the literals of the game's code and the entries of its tables.
 // The entries of tables, runs of 2 or more such words, come first, in their order. The rest follow in the order of the
@@ -127,7 +54,7 @@ std::vector<MusicFile> FindMusicFiles(const Rom& rom, bool& scanned)
         }
 
         MusicFile music;
-        if (!ReadMusicFile(rom, at, music))
+        if (!ReadMusicFile(rom.View(), at, music))
         {
             rejected.insert(at);
             return -1;
@@ -268,7 +195,7 @@ bool ListMusicFiles(const Rom& rom, uint32_t loader_code, const std::string& pro
     for (size_t i = 0; i < info.modules.size(); i++)
     {
         ModuleInfo module;
-        if (!ReadModule(*unpacked, info.build, info.modules[i], module))
+        if (!ReadModule(unpacked->View(), info.build, info.modules[i], module))
         {
             continue;
         }

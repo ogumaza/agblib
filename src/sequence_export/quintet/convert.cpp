@@ -349,11 +349,11 @@ std::vector<std::string> AddPresets(const Rom& rom, const DriverInfo& info, Soun
 }
 
 // Writes the MIDI file: a conductor track, then a track for each channel that plays notes. `slots` gives each program
-// number its preset's bank and program.
-// Returns the MIDI file's bytes.
+// number its preset's bank and program. The levels follow `law`, and `levels` takes their tally by the MIDI file's
+// tracks. Returns the MIDI file's bytes.
 std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& about, const Simulation& sim,
                                const std::array<std::vector<Note>, kChannels>& notes,
-                               const std::vector<BankProgram>& slots)
+                               const std::vector<BankProgram>& slots, const LevelLaw& law, TrackLevels& levels)
 {
     const Plan& plan = sim.plan;
     const uint32_t end = plan.end;
@@ -375,6 +375,7 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
 
     conductor.SetEnd(end);
 
+    size_t track = 0; // the MIDI file's last track
     for (int c = 0; c < kChannels; c++)
     {
         const std::vector<Note>& list = notes[size_t(c)];
@@ -384,6 +385,7 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
         }
 
         MidiTrack& mt = midi.AddTrack();
+        ++track;
         mt.Name(kChannelNames[c]);
         mt.SetEnd(end);
 
@@ -406,7 +408,7 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
         const int range = BendRangeFor(widest, 0);
 
         const int first = list[0].program;
-        ChannelWriter writer(mt, c, first, slots[size_t(first)], range, plan.loops ? plan.loop_start : 0);
+        ChannelWriter writer(mt, c, first, slots[size_t(first)], range, plan.loops ? plan.loop_start : 0, false, law);
         for (const Note& n : list)
         {
             writer.SetProgram(n.on, n.program, slots[size_t(n.program)]);
@@ -440,6 +442,8 @@ std::vector<uint8_t> MidiBytes(const std::string& title, const std::string& abou
 
             writer.Note(n.on, n.off, std::clamp(n.key, 0, 127));
         }
+
+        levels.Add(track, writer.Levels());
     }
 
     return midi.Encode();
@@ -564,8 +568,21 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
         file.SetTitle(title);
     }
 
-    report.ok = agb::WriteModuleFiles(stem, MidiBytes(title, about, sim, notes, slots), shared ? nullptr : &file,
-                                      report, files ? &files->midi : nullptr, files ? &files->sf2 : nullptr);
+    const LevelLaw law = LevelLawOf(settings, kFifoLevel);
+    TrackLevels levels;
+    std::vector<uint8_t> midi = MidiBytes(title, about, sim, notes, slots, law, levels);
+    if (levels.full > 0)
+    {
+        report.warnings.push_back(FullLevelsWarning(levels.full));
+    }
+
+    if (law.linear)
+    {
+        report.track_levels = std::move(levels.highest);
+    }
+
+    report.ok = agb::WriteModuleFiles(stem, std::move(midi), shared ? nullptr : &file, report,
+                                      files ? &files->midi : nullptr, files ? &files->sf2 : nullptr);
 
     return report;
 }

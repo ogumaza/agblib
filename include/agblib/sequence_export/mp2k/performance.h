@@ -30,6 +30,15 @@ struct NoteChannel
                          // the PSG's
     uint8_t psg = 0;     // the PSG channel that its voice plays on, 1 to 4, or 0 for a sample
     std::optional<uint32_t> cut_tick; // the tick where a later note took a channel that still held it
+
+    // The tick where a later note took the last of the channels that played it, held or in its release. Its sound
+    // stops there. Without a value, its sound ends by itself, or at the end of the conversion.
+    std::optional<uint32_t> taken_tick;
+
+    // With taken_tick: how far the note's release has fallen at the take, in decibels, at the pace of the release of
+    // its voice's SoundFont zone (EnvelopeFor). The fall counts from the note's end in the MIDI file. 0 for a note that
+    // a later note cuts short.
+    float taken_fall_db = 0.0f;
 };
 
 // A note that the driver never started, for an editor: it found no channel, its voice plays nothing, or a later note

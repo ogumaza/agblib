@@ -8,8 +8,12 @@
 // row's routines from 0x08001E54, the effects of the row from 0x0800203C and of the other ticks from 0x08001B1C, the
 // envelopes from 0x08001D5C with the envelope's step at 0x08000D90, the volume and pitch at 0x080023A4, the chain of
 // channels at 0x08000628 and the mixer at 0x08001844. A song starts as the game's sound manager starts it: the music
-// volume at 0, then a ramp toward the manager's target, a step each frame before the frame routine. A jingle starts at
-// the manager's music volume.
+// volume at 0, then a ramp toward the manager's target, a step each frame before the frame routine, and a first step
+// within the start where the game's vertical count comes during it (SongStart::step_in_start). A start with
+// SongStart::frame_in_start first plays the frame that the game's vertical count mixes during the play. At the game's
+// first music since power-on, each byte of that frame is the old clip table's entry at the new table's centre
+// (kPowerOnClick in known_bugs.h). At a later start, and where the known bugs are fixed, the frame is 0. A jingle
+// starts at the manager's music volume.
 //
 // The model follows the driver's faults: the vibrato replaces the slide rather than adding to it, and its last value
 // stays; the tremolo changes the volume for good, with the vibrato's speed, depth and place; an ended sample that
@@ -24,6 +28,8 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+
+#include "xsflib/known_bugs.h"
 
 #include "agblib/agb/rom.h"
 #include "agblib/engine_software/driver.h"
@@ -99,13 +105,18 @@ struct Cell
 class Player
 {
 public:
-    // Keeps references to `rom` and `info`. They have to outlive the player. Makes the game's set-up.
-    Player(const Rom& rom, const DriverInfo& info);
+    // Keeps references to `rom` and `info`. They have to outlive the player. Makes the game's set-up. `bugs` says which
+    // of the driver's known bugs play (known_bugs.h). By default every one plays, as on the console.
+    Player(const Rom& rom, const DriverInfo& info, xsflib::KnownBugs bugs = {});
 
-    // Starts song `song` of `info.songs` as the game's sound manager does.
-    void Start(int song);
+    // Starts song `song` of `info.songs` as the game's sound manager does. `first_music` says whether the start is the
+    // game's first music since power-on. The caller decides it, from a state that it keeps for the play
+    // (xsflib/player/power_on.h). The player never asks the state itself.
+    void Start(int song, bool first_music = true);
 
-    // Runs one frame: a step of the manager's ramp, the frame routine, then the vertical blank's swap.
+    // Runs one frame: a step of the manager's ramp, the frame routine, then the vertical blank's swap. The first frame
+    // after a start with SongStart::frame_in_start is the frame that the start mixed: no step, no tick and no sample
+    // of the song.
     void Frame();
 
     // The bytes of the last frame's mix.
@@ -150,6 +161,7 @@ public:
 private:
     void SetUp();
     void SetMusicVolume(uint16_t volume);
+    void RampStep();
     void SetMusicChannels(int count);
     void BuildClipTable();
     void PlaySong(int song, uint16_t flags);
@@ -179,6 +191,7 @@ private:
 
     const Rom& rom_;
     const DriverInfo& info_;
+    xsflib::KnownBugs bugs_;
 
     // The mixer's state.
     bool output_on_ = false;
@@ -186,6 +199,9 @@ private:
     int effects_ = 0;
     std::vector<int8_t> clip_;
     uint32_t clip_span_ = 0;
+    int8_t old_centre_ = 0;        // the entry of the table before the last build at the new table's centre
+    bool old_centre_read_ = false; // whether that entry was inside the table before
+    bool start_frame_ = false;     // whether the next frame is the one that the start mixed
     uint32_t chain_start_ = 0;
     std::array<std::vector<int8_t>, 2> buffers_;
     int buffer_ = 0;

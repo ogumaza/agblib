@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "ntdlib/mapped_bytes.h"
 #include "xsflib/text.h"
 
 namespace agblib::agb
@@ -26,7 +27,8 @@ inline std::string Hex(uint32_t v)
 }
 
 // A cartridge image mapped at 0x08000000. All reads take GBA bus addresses and are bounds-checked: out-of-range reads
-// return 0 rather than failing. Callers must validate addresses with Contains() where it matters.
+// return 0 rather than failing. Callers must validate addresses with Contains() where it matters. The reads are those
+// of View().
 class Rom
 {
 public:
@@ -44,46 +46,52 @@ public:
         gsf_reserved_.clear();
     }
 
+    // Returns the image as bytes mapped at 0x08000000. The view is valid until the image changes.
+    ntdlib::MappedBytes View() const
+    {
+        return ntdlib::MappedBytes(data_, kRomBase);
+    }
+
     bool Contains(uint32_t addr, uint32_t len = 1) const
     {
-        return addr >= kRomBase && uint64_t(addr) - kRomBase + len <= data_.size();
+        return View().Contains(addr, len);
     }
 
     uint8_t U8(uint32_t addr) const
     {
-        return Contains(addr) ? data_[addr - kRomBase] : 0;
+        return View().U8(addr);
     }
 
     int8_t S8(uint32_t addr) const
     {
-        return int8_t(U8(addr));
+        return View().S8(addr);
     }
 
     uint16_t U16(uint32_t addr) const
     {
-        return uint16_t(U8(addr) | (U8(addr + 1) << 8));
+        return View().U16(addr);
     }
 
     uint32_t U32(uint32_t addr) const
     {
-        return U16(addr) | (uint32_t(U16(addr + 2)) << 16);
+        return View().U32(addr);
     }
 
     int32_t S32(uint32_t addr) const
     {
-        return int32_t(U32(addr));
+        return View().S32(addr);
     }
 
     // Returns a pointer to the byte at `addr`, or nullptr if the address is outside the image.
     const uint8_t* Ptr(uint32_t addr) const
     {
-        return Contains(addr) ? &data_[addr - kRomBase] : nullptr;
+        return View().Ptr(addr);
     }
 
     // Returns the address just past the image.
     uint32_t End() const
     {
-        return kRomBase + uint32_t(data_.size());
+        return View().End();
     }
 
     size_t Size() const
