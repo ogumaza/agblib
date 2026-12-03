@@ -228,6 +228,7 @@ const std::vector<Game>& Games()
     static const std::vector<Game> kGames = {
         {"B8CE", 0, {0x08116E99, 0x08116ECD, 0x08116EF1, 0x08116F09}, 17891},
         {"B8CJ", 0, {0x08116F15, 0x08116F49, 0x08116F6D, 0x08116F85}, 17919},
+        {"B8CP", 0, {0x081159B1, 0x081159E5, 0x08115A09, 0x08115A21}, 17893},
     };
     return kGames;
 }

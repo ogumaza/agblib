@@ -26,11 +26,15 @@ using agblib::testing::agb_files::CartImage;
 
 constexpr uint32_t kImageSize = 0x130000;
 
-// The player's routines in the US release, and the routines that the test puts where its calls lead.
+// The player's routines in the US release, the distances of the others from the start in each release, and the routines
+// that the test puts where their calls lead.
 constexpr uint32_t kStart = 0x08116E98;
 constexpr uint32_t kPoll = 0x08116ECC;
 constexpr uint32_t kTick = 0x08116EF0;
 constexpr uint32_t kStop = 0x08116F08;
+constexpr uint32_t kToPoll = kPoll - kStart;
+constexpr uint32_t kToTick = kTick - kStart;
+constexpr uint32_t kToStop = kStop - kStart;
 constexpr uint32_t kRateGetter = 0x08120000;
 constexpr uint32_t kStreamGetter = 0x08120020;
 constexpr uint32_t kOpen = 0x08120100;
@@ -52,17 +56,21 @@ uint32_t FrameWord(uint32_t high, uint32_t low)
     return kFrameMark | high << 16 | low << 24;
 }
 
-// The US release's cartridge with the player and a stream of three frames.
-CartImage PlayerCart()
+// The cartridge of the release `code`, with the player at `start` and a stream of three frames.
+CartImage PlayerCart(const char* code = "B8CE", uint32_t start = kStart)
 {
+    const uint32_t poll = start + kToPoll;
+    const uint32_t tick = start + kToTick;
+    const uint32_t stop = start + kToStop;
+
     CartImage image(kImageSize);
-    image.SetGameCode("B8CE");
-    image.PutHalfwords(kStart, {0xB500, 0x4900, 0x2001, 0x7008, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0x0400,
-                                0x0C00, 0xF000, 0xF800, 0x4800, 0xF000, 0xF800, 0xF000, 0xF800, 0xBC01, 0x4700});
-    image.PutHalfwords(kPoll, {0xB510, 0x4C00, 0x7820, 0x2801, 0xD107, 0xF000, 0xF800, 0x7020, 0x0600, 0x2800, 0xD101,
-                               0xF000, 0xF800, 0xBC10, 0xBC01, 0x4700});
-    image.PutHalfwords(kTick, {0xB500, 0x4800, 0x7800, 0x2801, 0xD101, 0xF000, 0xF800, 0xBC01, 0x4700});
-    image.PutHalfwords(kStop, {0xB500, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0xBC01, 0x4700});
+    image.SetGameCode(code);
+    image.PutHalfwords(start, {0xB500, 0x4900, 0x2001, 0x7008, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0x0400,
+                               0x0C00, 0xF000, 0xF800, 0x4800, 0xF000, 0xF800, 0xF000, 0xF800, 0xBC01, 0x4700});
+    image.PutHalfwords(poll, {0xB510, 0x4C00, 0x7820, 0x2801, 0xD107, 0xF000, 0xF800, 0x7020, 0x0600, 0x2800, 0xD101,
+                              0xF000, 0xF800, 0xBC10, 0xBC01, 0x4700});
+    image.PutHalfwords(tick, {0xB500, 0x4800, 0x7800, 0x2801, 0xD101, 0xF000, 0xF800, 0xBC01, 0x4700});
+    image.PutHalfwords(stop, {0xB500, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0xF000, 0xF800, 0xBC01, 0x4700});
     image.PutHalfwords(kRateGetter, {0x4800, 0x4770});
     image.PutHalfwords(kStreamGetter, {0x4800, 0x4770});
     image.PutHalfwords(
@@ -73,21 +81,21 @@ CartImage PlayerCart()
     image.PutHalfwords(kLookUp, {0xB5F0, 0x4647, 0xB480, 0x1C07, 0x468C, 0x4690, 0x2500, 0x4E00});
     image.PutHalfwords(kReset, {0x4800, 0x6800, 0x4900, 0x6001, 0x4800, 0x6001, 0x4770});
 
-    image.PutBl(kStart + 0x08, kStreamGetter);
-    image.PutBl(kStart + 0x0C, kOpen);
-    image.PutBl(kStart + 0x10, kRateGetter);
-    image.PutBl(kStart + 0x18, kFifo);
-    image.PutBl(kPoll + 0x0A, kDecode);
-    image.PutBl(kPoll + 0x16, kStop);
-    image.PutBl(kTick + 0x0A, kDecoder);
-    image.PutBl(kStop + 0x02, kReset);
+    image.PutBl(start + 0x08, kStreamGetter);
+    image.PutBl(start + 0x0C, kOpen);
+    image.PutBl(start + 0x10, kRateGetter);
+    image.PutBl(start + 0x18, kFifo);
+    image.PutBl(poll + 0x0A, kDecode);
+    image.PutBl(poll + 0x16, stop);
+    image.PutBl(tick + 0x0A, kDecoder);
+    image.PutBl(stop + 0x02, kReset);
     image.PutBl(kOpen + 0x3A, kDecoder);
     image.PutBl(kDecode + 0x30, kDecoder);
     image.PutBl(kFifo + 0x0A, kLookUp);
 
-    image.PutLiteral(kStart + 0x02, kStart + 0x30, kPlaying);
-    image.PutLiteral(kPoll + 0x02, kPoll + 0x20, kPlaying);
-    image.PutLiteral(kTick + 0x02, kTick + 0x14, kPlaying);
+    image.PutLiteral(start + 0x02, start + 0x30, kPlaying);
+    image.PutLiteral(poll + 0x02, poll + 0x20, kPlaying);
+    image.PutLiteral(tick + 0x02, tick + 0x14, kPlaying);
     image.PutLiteral(kRateGetter, kRateGetter + 8, 0x5220);
     image.PutLiteral(kStreamGetter, kStreamGetter + 8, kStream);
     image.PutLiteral(kReset, kReset + 0x20, kHandlerWord);
@@ -177,7 +185,7 @@ void TestOtherCode()
 
     // A game that the table doesn't name, or another version of one that it names, is no sign of the player.
     CartImage image = PlayerCart();
-    image.SetGameCode("B8CP");
+    image.SetGameCode("B8CX");
     SEQLIB_CHECK(!DetectDriver(image.ToRom(), info, error));
     SEQLIB_CHECK(error.empty());
 
@@ -224,11 +232,36 @@ void TestOtherCode()
     SEQLIB_CHECK(!error.empty());
 }
 
+// Detection finds the player of each release at its place and gives the release's frames to the stop.
+void TestReleases()
+{
+    struct Release
+    {
+        const char* code;
+        uint32_t start;
+        uint32_t stop_frames;
+    };
+
+    const std::vector<Release> releases = {
+        {"B8CE", 0x08116E98, 17891}, {"B8CJ", 0x08116F14, 17919}, {"B8CP", 0x081159B0, 17893}};
+    for (const Release& release : releases)
+    {
+        DriverInfo info;
+        std::string error;
+        SEQLIB_REQUIRE(DetectDriver(PlayerCart(release.code, release.start).ToRom(), info, error));
+        SEQLIB_CHECK(std::string(info.game.code) == release.code);
+        SEQLIB_CHECK_EQ(info.game.routines.start, release.start | 1);
+        SEQLIB_CHECK_EQ(info.game.routines.poll, (release.start + kToPoll) | 1);
+        SEQLIB_CHECK_EQ(info.game.routines.tick, (release.start + kToTick) | 1);
+        SEQLIB_CHECK_EQ(info.game.routines.stop, (release.start + kToStop) | 1);
+        SEQLIB_CHECK_EQ(info.game.stop_frames, release.stop_frames);
+        SEQLIB_CHECK_EQ(info.stream.frames, 3u);
+    }
+}
+
 void TestTable()
 {
-    SEQLIB_REQUIRE(Games().size() == 2);
-    SEQLIB_CHECK_EQ(Games()[0].stop_frames, 17891u);
-    SEQLIB_CHECK_EQ(Games()[1].stop_frames, 17919u);
+    SEQLIB_CHECK_EQ(int(Games().size()), 3);
     SEQLIB_CHECK_EQ(int(kWaitCnt), 0x45B7);
 }
 
@@ -237,6 +270,7 @@ int RunTests()
     TestFrames();
     TestDetection();
     TestOtherCode();
+    TestReleases();
     TestTable();
 
     return seqlib::testing::Summary("chain_of_memories");
