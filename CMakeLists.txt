@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 2.0.0 LANGUAGES C CXX)
+project(agblib VERSION 2.1.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -275,6 +275,12 @@ xsflib_add_project_library(agblib engine_software src/engine_software/driver.cpp
 target_link_libraries(agblib_engine_software PUBLIC agblib::agb)
 xsflib_add_project_test(agblib engine_software agblib::engine_software)
 
+# am3's movie player, the player of the movies of Kingdom Hearts: Chain of Memories: detection of the game's set-up of
+# the player and of its movies.
+xsflib_add_project_library(agblib am3 src/am3/movie.cpp)
+target_link_libraries(agblib_am3 PUBLIC agblib::agb)
+xsflib_add_project_test(agblib am3 agblib::am3)
+
 # Enough of a GBA to run a game's sound driver on the ARM interpreter: the memories, the I/O registers, the DMA's
 # immediate transfers and the BIOS's calls that the drivers make. A game's MP2K driver runs on it (mp2k_game) as the
 # reference for agblib's model of the driver.
@@ -296,6 +302,9 @@ target_link_libraries(agblib_webfoot_game PUBLIC agblib::webfoot agblib::agb_sys
 xsflib_add_project_test(agblib webfoot_game agblib::webfoot_game)
 xsflib_add_project_test(agblib konami_output agblib::konami_game)
 xsflib_add_project_test(agblib konami_game_driver agblib::konami_game)
+xsflib_add_project_library(agblib am3_game src/am3/game_driver.cpp)
+target_link_libraries(agblib_am3_game PUBLIC agblib::am3 agblib::agb_system)
+xsflib_add_project_test(agblib am3_game agblib::am3_game ntdlib::arm_assembler)
 xsflib_add_project_library(agblib krawall_game src/krawall/game_driver.cpp)
 target_link_libraries(agblib_krawall_game PUBLIC agblib::krawall agblib::agb_system)
 xsflib_add_project_library(agblib frontline_mod_game src/frontline_mod/game_driver.cpp)

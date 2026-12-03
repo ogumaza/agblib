@@ -1,8 +1,8 @@
 # agblib
 
 agblib is a C++20 library for the sound of the Game Boy Advance: the reader of ROMs and GSF sets, a model of the GBA's
-sound hardware, the sound drivers of fourteen families of games with a model of nearly every one, and the conversion of
-their songs to MIDI, SoundFont 2 and SFZ files.
+sound hardware, the sound drivers of fourteen families of games with a model of nearly every one, the sound of a game's movie
+player, and the conversion of their songs to MIDI, SoundFont 2 and SFZ files.
 
 agblib builds on ntdlib, a library for the formats and hardware of Nintendo's consoles, and through it on xsflib and
 seqlib. It uses ntdlib's ARM interpreter, its common form of a sequence's commands, its wave helpers, its rules for
@@ -39,6 +39,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::frontline_mod` | Frontline Studios' MOD player, the older player of the F U H Sound System, the one of Hardcore Pool, Garfield: The Search for Pooky and Games Explosion!: its detection in a ROM by the player's and the mixer's code, the reader of its modules, a table of the games' songs, and a model of its rows, ticks, effects and mixer that writes each frame's bytes for FIFO A as the game's code does |
 | `agblib::frontline_xm` | Frontline Studios' XM-like player, the newer player of the F U H Sound System, the one of Chicken Shoot and Chicken Shoot 2: its detection in a ROM by the player's code, the reader of its modules, a table of the games' songs, and a model of its rows, ticks, effects, volume column and mixer that writes each frame's bytes for FIFO A as the game's code does |
 | `agblib::engine_software` | Engine Software's GBA sound driver, the one of The Santa Clause 3: The Escape Clause, a player of packed modules like FastTracker 2's on a software mixer: its detection in a ROM by the mixer's and the driver's code, with a table of the driver's builds that marks the one that its model follows, the reader of its bank of instruments and songs, and a model of its rows, ticks, effects, envelopes and mono mixer that writes each frame's bytes for FIFO A as the game's code does, with the game's sound manager's start of a song |
+| `agblib::am3` | am3's movie player, the one of the movies of Kingdom Hearts: Chain of Memories, which decodes each frame's picture and sound from the cartridge and streams the sound to the FIFOs from a ring in the work memory: its detection in a ROM by the game code and the player's code, the routines that the game and the player's play call, the game's set-up of the player, and the movies' headers |
 | `agblib::rd1` | Nintendo R&D1's GBA sound driver for Standard MIDI Files, the one of WarioWare, Inc.: Mega Microgame$! and Rhythm Tengoku: its detection in a ROM, the songs' records and files, the instrument records, and a model of a player's tracks and channels. `agblib/rd1/commands.h` decodes and encodes a file's events, and `agblib/rd1/layout.h` cuts a ROM's files into pieces for an editor and lays them out again |
 | `agblib::rd1_player` | A player of the songs of R&D1's driver on the game's copy of the driver (`agblib::rd1_game`) and the model of the sound hardware (`agblib::agb_apu`), a frame at a time, with frames without samples, snapshots, auditions of a bank's programs, mutes and solos of the tracks, meters of the tracks and the output, and an enhanced mixing mode. The enhanced mode mixes the driver's voices, its echo and its filter in floating point at about 48,022 Hz, through the band-limited interpolator. `agblib/rd1/archive_source.h` gives xsflib's archive mode its steps |
 | `agblib::alphadream` | AlphaDream's GBA sound driver, the one of Mario & Luigi: Superstar Saga: its detection in a ROM, in three versions, and the readers of its songs, instruments and samples. `agblib/alphadream/commands.h` decodes and encodes a song's commands, and `agblib/alphadream/layout.h` cuts a ROM's songs into pieces for an editor and lays them out again |
@@ -58,6 +59,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::frontline_mod_game` | A game's copy of Frontline Studios' MOD player and its mixer, run on `agblib::agb_system`: the game's set-up of the mixer, its start of a module at an order, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::frontline_xm_game` | A game's copy of Frontline Studios' XM-like player and its mixer, run on `agblib::agb_system`: the game's set-up, its calls that start a song, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::engine_software_game` | A game's copy of Engine Software's driver and its sound manager, run on `agblib::agb_system`: the manager's set-up, its start of a song or a jingle, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the driver |
+| `agblib::am3_game` | A game's copy of am3's movie player, run on `agblib::agb_system`: play's calls, made one by one as the game's play makes them, with the player's tick at each vertical blank wherever play waits for a frame's time. It plays a movie's sound into the ring in the work memory |
 | `agblib::sequence_export_agb` | What the conversions of the GBA's drivers share: the settings of a conversion and the names of its files, the SoundFont and MIDI writers on seqlib, the SFZ files made from a song's SoundFont, the banks of a song's programs, the stages that the conversions of modules share, the events of a performance for an editor, and the Game Boy PSG's voices and samples. It links `agblib::agb` and `ntdlib::sequence_export_steps` |
 | `agblib::sequence_export_mp2k` | Conversion of MP2K's songs to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::mp2k` |
 | `agblib::sequence_export_konami` | Conversion of the songs of Konami's driver to MIDI and SoundFont 2 files, and in memory to SFZ files too. It links `agblib::sequence_export_agb` and `agblib::konami` |
@@ -142,9 +144,14 @@ agblib's package finds ntdlib, and seqlib with `AGBLIB_SEQUENCE_EXPORT`. The con
 
 ## Credits
 
-GSF was developed by CaitSith2 and Zoopd.
+- **GSF** was developed by CaitSith2 and Zoopd.
+- [Pan Docs](https://gbdev.io/pandocs/), by Pan of Anthrox and the gbdev community
+- [pokeemerald](https://github.com/pret/pokeemerald), by pret (reference only, no code used)
+
+The credits for the code that agblib builds on are in the READMEs of its libraries.
 
 ## Licence
 
 agblib is under the MIT licence (`LICENSE`). It links ntdlib, xsflib and seqlib. They're under the MIT licence too.
-ntdlib's `THIRD-PARTY-NOTICES.md` lists the third-party code in ntdlib's modules that agblib links.
+ntdlib's `THIRD-PARTY-NOTICES.md` lists the third-party code in ntdlib's modules that agblib links. xsflib's
+`THIRD-PARTY-NOTICES.md` lists the libraries that xsflib uses, such as zlib for the PSF container.
