@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // What the tests of the GBA's drivers share: the check that a call throws, the comparisons of levels, a ROM of a test
-// image, and a test program's set for archive mode.
+// image, the check of the marks of a cartridge's reads, and a test program's set for archive mode.
 
 #pragma once
 
@@ -48,6 +48,21 @@ inline agblib::agb::Rom RomOf(std::vector<uint8_t> bytes)
     rom.Assign(std::move(bytes));
 
     return rom;
+}
+
+// Whether the bytes of the cartridge from `first` up to `last` are all marked as read, or with `marked` false none of
+// them (System::MarkRomReads).
+inline bool Marked(const std::vector<uint8_t>& reads, uint32_t first, uint32_t last, bool marked = true)
+{
+    for (uint32_t address = first; address < last; address++)
+    {
+        if ((reads.at(address - agblib::agb::kRomBase) != 0) != marked)
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // A test program's set for archive mode: its files by path, and the song that it plays.

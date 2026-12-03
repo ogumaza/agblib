@@ -20,6 +20,10 @@ namespace
 
 constexpr uint32_t kPageSize = 0x1000;
 
+// VRAM's 96 KiB show in each 128 KiB of its region, with the last 32 KiB a second time at the end, by GBATEK.
+constexpr uint32_t kVramRepeat = 0x20000;
+constexpr uint32_t kVramTail = 0x8000;
+
 // What the BIOS's GetBiosChecksum gives on the GBA, by GBATEK. The DS's mode of the GBA gives another.
 constexpr uint32_t kBiosChecksum = 0xBAAE187F;
 
@@ -142,6 +146,7 @@ System::Snapshot System::Save(const Snapshot* previous) const
     add(ewram_);
     add(iwram_);
     add(io_);
+    add(vram_);
     for (int r = 0; r < 13; r++)
     {
         snapshot.registers_[size_t(r)] = cpu_->Reg(r);
@@ -170,6 +175,7 @@ void System::Restore(const Snapshot& snapshot)
     take(ewram_);
     take(iwram_);
     take(io_);
+    take(vram_);
     cpu_->SetCpsr(uint32_t(ntdlib::arm::Mode::kSystem) | ntdlib::arm::psr::kI | ntdlib::arm::psr::kF);
     for (int r = 0; r < 13; r++)
     {
@@ -185,6 +191,12 @@ void System::Restore(const Snapshot& snapshot)
 uint64_t System::UnmappedAccesses() const
 {
     return unmapped_;
+}
+
+void System::MapVram()
+{
+    vram_.assign(kVramSize, 0);
+    cpu_->InvalidatePages();
 }
 
 void System::MarkRomReads(std::vector<uint8_t>* reads)
@@ -209,6 +221,12 @@ uint8_t* System::Page(uint32_t page)
         return &ewram_[page & (kEwramSize - 1)];
     case 0x03:
         return &iwram_[page & (kIwramSize - 1)];
+    case 0x06:
+        {
+            // VRAM repeats each 128 KiB. Its last 32 KiB show twice there.
+            const uint32_t offset = page & (kVramRepeat - 1);
+            return vram_.empty() ? nullptr : &vram_[offset < kVramSize ? offset : offset - kVramTail];
+        }
     case 0x08:
     case 0x09:
     case 0x0A:

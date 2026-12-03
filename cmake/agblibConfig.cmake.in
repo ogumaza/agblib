@@ -10,7 +10,7 @@ include(CMakeFindDependencyMacro)
 
 set(AGBLIB_SEQUENCE_EXPORT @AGBLIB_SEQUENCE_EXPORT@)
 
-find_dependency(ntdlib 8.0)
+find_dependency(ntdlib 9.2)
 if (AGBLIB_SEQUENCE_EXPORT)
     find_dependency(seqlib 2.0)
 endif()

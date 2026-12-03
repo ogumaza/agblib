@@ -8,7 +8,8 @@
 // line then goes on. A timed DMA without repeat is the other exception. The system never runs its transfer. It clears
 // the DMA's enable bit when the call returns. The console clears it after the one transfer. A later call can then start
 // a DMA at once on that channel. The video memories and the save memory aren't modelled. Their accesses count as
-// unmapped ones. The cartridge's ROM is a copy, and a write there changes the copy.
+// unmapped ones. A game that runs code from VRAM is the exception: the caller maps VRAM with MapVram(). The cartridge's
+// ROM is a copy, and a write there changes the copy.
 //
 // The BIOS's calls follow GBATEK's description of the GBA's BIOS.
 
@@ -39,6 +40,8 @@ constexpr uint32_t kIwramBase = 0x03000000;
 constexpr uint32_t kIwramSize = 0x8000;
 constexpr uint32_t kIoBase = 0x04000000;
 constexpr uint32_t kIoSize = 0x400;
+constexpr uint32_t kVramBase = 0x06000000;
+constexpr uint32_t kVramSize = 0x18000;
 constexpr uint32_t kMaxRomSize = 0x2000000;
 
 // The I/O registers that the sound drivers use. DISPSTAT gives the line of the vertical count's interrupt.
@@ -66,14 +69,16 @@ constexpr int kVblankLine = 160;
 class System final : public ntdlib::arm::Bus
 {
 public:
-    // What Restore() uses to go back to the system's state between calls: the work memories, the I/O registers, the
-    // vertical count and the CPU's registers r0 to r12 and r14 of the system mode. The BIOS and the cartridge stay out.
-    // A snapshot shares the 4 KiB pages that contain the same bytes with the snapshot that it was saved after.
+    // What Restore() uses to go back to the system's state between calls: the work memories, the I/O registers, VRAM
+    // where it's mapped, the vertical count and the CPU's registers r0 to r12 and r14 of the system mode. The BIOS and
+    // the cartridge stay out. A snapshot shares the 4 KiB pages that contain the same bytes with the snapshot that it
+    // was saved after.
     class Snapshot
     {
         friend class System;
 
-        std::vector<std::shared_ptr<const std::vector<uint8_t>>> pages_; // EWRAM's, IWRAM's, then the I/O's
+        // EWRAM's, IWRAM's, the I/O's, then VRAM's where it's mapped.
+        std::vector<std::shared_ptr<const std::vector<uint8_t>>> pages_;
         std::array<uint32_t, 14> registers_ = {};
         int vcount_ = 0;
         std::optional<int> held_vcount_;
@@ -109,6 +114,10 @@ public:
 
     // The count of reads and writes of addresses that the system doesn't map.
     uint64_t UnmappedAccesses() const;
+
+    // Maps VRAM as plain memory, all 0, for a game that keeps code or data there. A write of a byte stores that byte
+    // alone. The console stores it twice or not at all. Snapshots from before the call can't be restored after it.
+    void MapVram();
 
     // Marks each byte of the cartridge that the CPU, a DMA or a BIOS call reads, from now on, with a 1 at the byte's
     // offset in `reads`. The system makes `reads` as large as the cartridge, in whole pages, and keeps its marks. A
@@ -161,6 +170,7 @@ private:
     std::vector<uint8_t> ewram_;
     std::vector<uint8_t> iwram_;
     std::vector<uint8_t> io_;
+    std::vector<uint8_t> vram_; // empty where it isn't mapped
     std::vector<uint8_t> rom_;
     std::optional<int> held_vcount_;
     int vcount_ = 0;

@@ -5,6 +5,7 @@
 // memory map, its DMA and its BIOS.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -14,6 +15,7 @@
 
 #include "xsflib/testing/check.h"
 
+#include "agb_test_util.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 
@@ -25,8 +27,11 @@ using agblib::agb::kIwramBase;
 using agblib::agb::kRegSoundCntH;
 using agblib::agb::kRegVcount;
 using agblib::agb::kRomBase;
+using agblib::agb::kVramBase;
+using agblib::agb::kVramSize;
 using agblib::agb::Rom;
 using agblib::agb::System;
+using agblib::testing::agb_tests::Marked;
 
 // Where the cartridge contains each program and its data.
 constexpr uint32_t kCpuSet = kRomBase + 0x000;     // swi 0x0B; bx lr
@@ -415,20 +420,6 @@ void TestSnapshot()
     XSFLIB_CHECK(CallThumb(system, kStack, {}) == System::kStack);
 }
 
-// Whether each byte of the cartridge from `first` up to `last` is marked as read, or none of them if `marked` is false.
-bool Marked(const std::vector<uint8_t>& reads, uint32_t first, uint32_t last, bool marked = true)
-{
-    for (uint32_t address = first; address < last; address++)
-    {
-        if ((reads.at(address - kRomBase) != 0) != marked)
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 void TestMarkRomReads()
 {
     const Rom rom = TestRom();
@@ -473,6 +464,83 @@ void TestMarkRomReads()
     XSFLIB_CHECK(Marked(reads, kData + 0x3C, kData + 0x40, false));
 }
 
+void TestMapVram()
+{
+    const Rom rom = TestRom();
+    System system(rom);
+    system.MapVram();
+
+    // VRAM's 64 KiB and 32 KiB repeat each 128 KiB through its region. The 32 KiB show twice.
+    system.Store(kVramBase + 0x100, 4, 0x12345678);
+    system.Store(kVramBase + 0x10000, 4, 0x55AA1234);
+    system.Store(kVramBase + kVramSize - 2, 2, 0xBEEF);
+    XSFLIB_CHECK(system.Load(kVramBase + 0x100, 4) == 0x12345678);
+    XSFLIB_CHECK(system.Load(kVramBase + 0x20100, 4) == 0x12345678);
+    XSFLIB_CHECK(system.Load(kVramBase + 0xFE0100, 4) == 0x12345678);
+    XSFLIB_CHECK(system.Load(kVramBase + 0x18000, 4) == 0x55AA1234);
+    XSFLIB_CHECK(system.Load(kVramBase + 0xFF8000, 4) == 0x55AA1234);
+    XSFLIB_CHECK(system.Load(kVramBase + 0x1FFFE, 2) == 0xBEEF);
+
+    // The CPU reads and writes VRAM, and runs code from there once a DMA has copied it.
+    XSFLIB_CHECK(CallThumb(system, kLoad32, {kVramBase + 0x20100}) == 0x12345678);
+    CallThumb(system, kStore16, {kVramBase + 0x200, 0x4321});
+    XSFLIB_CHECK(system.Load(kVramBase + 0x200, 4) == 0x4321);
+    CallThumb(system, kDma, {kLoad32, kVramBase + 0x400, 1 | 0x8400u << 16, kDma3});
+    XSFLIB_CHECK(CallThumb(system, kVramBase + 0x400, {kData + 4}) == 0x22222222);
+
+    // The other video memories stay out, and no access above counts as one to them.
+    XSFLIB_CHECK(system.UnmappedAccesses() == 0);
+    system.Store(0x05000000, 2, 0x7FFF);
+    XSFLIB_CHECK(system.Load(0x07000000, 2) == 0 && system.UnmappedAccesses() == 2);
+
+    // A snapshot contains VRAM.
+    const System::Snapshot snapshot = system.Save();
+    system.Store(kVramBase + 0x100, 4, 0);
+    system.Restore(snapshot);
+    XSFLIB_CHECK(system.Load(kVramBase + 0x100, 4) == 0x12345678);
+}
+
+// The same calls on a system with VRAM mapped and on one without: the results, the marks of the cartridge's reads and
+// what a snapshot gives back are the same.
+void TestMapVramChangesNothingElse()
+{
+    const Rom rom = TestRom();
+    System plain(rom);
+    System mapped(rom);
+    mapped.MapVram();
+    std::array<std::vector<uint8_t>, 2> reads;
+    std::array<std::vector<uint32_t>, 2> values;
+    const std::array<System*, 2> systems = {&plain, &mapped};
+    for (size_t i = 0; i < systems.size(); i++)
+    {
+        System& system = *systems[i];
+        std::vector<uint32_t>& v = values[i];
+        system.MarkRomReads(&reads[i]);
+        CallThumb(system, kDma, {kData + 0x20, kEwramBase, 4 | 0x8400u << 16, kDma3});
+        CallThumb(system, kLz77, {kPacked, kIwramBase});
+        v.push_back(CallThumb(system, kLoad32, {kData + 8}));
+
+        const System::Snapshot snapshot = system.Save();
+        CallThumb(system, kStore16, {kEwramBase, 0xFFFF});
+        CallThumb(system, kStore16, {kIwramBase, 0xFFFF});
+        CallThumb(system, kStore16, {kRegSoundCntH, 0x1234});
+        v.push_back(system.Load(kEwramBase, 4));
+        system.Restore(snapshot);
+        for (const uint32_t address : {kEwramBase, kEwramBase + 4, kIwramBase, kRegSoundCntH, kData + 8})
+        {
+            v.push_back(system.Load(address, 4));
+        }
+
+        v.push_back(CallThumb(system, kStack, {}));
+        v.push_back(CallThumb(system, kLoad16, {0x05000000}));
+        v.push_back(static_cast<uint32_t>(system.UnmappedAccesses()));
+    }
+
+    XSFLIB_CHECK(values[0] == values[1]);
+    XSFLIB_CHECK(reads[0] == reads[1]);
+    XSFLIB_CHECK(values[0][0] == 0x33333333 && values[0][1] == 0x9999FFFF && values[0][2] == 0x99999999);
+}
+
 } // namespace
 
 int main()
@@ -488,6 +556,8 @@ int main()
     TestSwiHook();
     TestSnapshot();
     TestMarkRomReads();
+    TestMapVram();
+    TestMapVramChangesNothingElse();
 
     return xsflib::testing::Summary("GBA system");
 }

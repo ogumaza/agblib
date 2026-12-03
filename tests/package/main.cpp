@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// Uses agblib from another project: reads the game code from a cartridge header, and splits bytes into data items
-// through the headers that include ntdlib's.
+// Uses agblib from another project: reads the game code from a cartridge header, splits bytes into data items through
+// the headers that include ntdlib's, and runs a NES program on ntdlib's 6502.
 
 #include <cstdint>
 #include <map>
@@ -12,6 +12,7 @@
 #include "agblib/agb/data_items.h"
 #include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
+#include "agblib/classic_nes/program.h"
 
 int main()
 {
@@ -32,6 +33,15 @@ int main()
     XSFLIB_CHECK(items.size() == 2);
     XSFLIB_CHECK(items[1].bytes == std::vector<uint8_t>({3, 4}));
     XSFLIB_CHECK(at == ItemAt({{0, 0}, {2, 1}}));
+
+    // A program of one bank whose reset code at $C000 is a JMP to itself.
+    std::vector<uint8_t> program(0x4000);
+    program[0] = 0x4C;
+    program[2] = 0xC0;
+    program[0x3FFD] = 0xC0;
+    agblib::classic_nes::ProgramRun run(program);
+    run.Start();
+    XSFLIB_CHECK(run.Ticks() == 0 && run.Ram()[0] == agblib::classic_nes::kPowerOnRam);
 
     return xsflib::testing::Summary("package");
 }

@@ -1,8 +1,9 @@
 # agblib
 
 agblib is a C++20 library for the sound of the Game Boy Advance: the reader of ROMs and GSF sets, a model of the GBA's
-sound hardware, the sound drivers of fourteen families of games with a model of nearly every one, the sound of a game's movie
-player, and the conversion of their songs to MIDI, SoundFont 2 and SFZ files.
+sound hardware, the sound drivers of fourteen families of games with a model of nearly every one, the movie player and
+the stream player of Kingdom Hearts: Chain of Memories, two NES games of the Classic NES Series and the Famicom Mini
+series, and the conversion of the drivers' songs to MIDI, SoundFont 2 and SFZ files.
 
 agblib builds on ntdlib, a library for the formats and hardware of Nintendo's consoles, and through it on xsflib and
 seqlib. It uses ntdlib's ARM interpreter, its common form of a sequence's commands, its wave helpers, its rules for
@@ -41,6 +42,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::engine_software` | Engine Software's GBA sound driver, the one of The Santa Clause 3: The Escape Clause, a player of packed modules like FastTracker 2's on a software mixer: its detection in a ROM by the mixer's and the driver's code, with a table of the driver's builds that marks the one that its model follows, the reader of its bank of instruments and songs, and a model of its rows, ticks, effects, envelopes and mono mixer that writes each frame's bytes for FIFO A as the game's code does, with the game's sound manager's start of a song |
 | `agblib::am3` | am3's movie player, the one of the movies of Kingdom Hearts: Chain of Memories, which decodes each frame's picture and sound from the cartridge and streams the sound to the FIFOs from a ring in the work memory: its detection in a ROM by the game code and the player's code, the routines that the game and the player's play call, the game's set-up of the player, and the movies' headers |
 | `agblib::chain_of_memories` | The stream player of Kingdom Hearts: Chain of Memories, the one of its ending song, which decodes a stream of mono samples from the cartridge to FIFO A: its detection in a ROM by the game code and the player's code, the routines that the game calls, the rate and the words in the work memory, read from the code, and the chain of frames of the stream |
+| `agblib::classic_nes` | The games of the Classic NES Series and the Famicom Mini series, which run a NES program on Nintendo's NES emulator for the GBA: The Legend of Zelda and Zelda II, with the Famicom Disk System's Zelda II in the Famicom Mini series. It has the reader of the emulator's build in a ROM, the start of the game up to its NES program, the files of a disk, the 6502 code that plays one song or effect, and a run of the NES program on ntdlib's 6502, as a cartridge or on the Disk System, with the writes to the NES's sound unit and each song's loop or end. It links `agblib::agb_system` and `ntdlib::mos6502` |
 | `agblib::rd1` | Nintendo R&D1's GBA sound driver for Standard MIDI Files, the one of WarioWare, Inc.: Mega Microgame$! and Rhythm Tengoku: its detection in a ROM, the songs' records and files, the instrument records, and a model of a player's tracks and channels. `agblib/rd1/commands.h` decodes and encodes a file's events, and `agblib/rd1/layout.h` cuts a ROM's files into pieces for an editor and lays them out again |
 | `agblib::rd1_player` | A player of the songs of R&D1's driver on the game's copy of the driver (`agblib::rd1_game`) and the model of the sound hardware (`agblib::agb_apu`), a frame at a time, with frames without samples, snapshots, auditions of a bank's programs, mutes and solos of the tracks, meters of the tracks and the output, and an enhanced mixing mode. The enhanced mode mixes the driver's voices, its echo and its filter in floating point at about 48,022 Hz, through the band-limited interpolator. `agblib/rd1/archive_source.h` gives xsflib's archive mode its steps |
 | `agblib::alphadream` | AlphaDream's GBA sound driver, the one of Mario & Luigi: Superstar Saga: its detection in a ROM, in three versions, and the readers of its songs, instruments and samples. `agblib/alphadream/commands.h` decodes and encodes a song's commands, and `agblib/alphadream/layout.h` cuts a ROM's songs into pieces for an editor and lays them out again |
@@ -83,9 +85,9 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 
 ## Building
 
-agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib. ntdlib is a Git submodule at `externals/ntdlib`.
-Clone with `git clone --recurse-submodules`, or run `git submodule update --init --recursive` in an existing clone.
-The ntdlib submodule contains xsflib as a submodule, and xsflib contains seqlib.
+agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 9.2 or later. ntdlib is a Git submodule at
+`externals/ntdlib`. Clone with `git clone --recurse-submodules`, or run `git submodule update --init --recursive` in an
+existing clone. The ntdlib submodule contains xsflib as a submodule, and xsflib contains seqlib.
 
 agblib supports macOS on Apple Silicon and Windows x64 built with clang-cl. Other platforms and compilers aren't
 supported.
@@ -147,6 +149,7 @@ agblib's package finds ntdlib, and seqlib with `AGBLIB_SEQUENCE_EXPORT`. The con
 
 - **GSF** was developed by CaitSith2 and Zoopd.
 - [Pan Docs](https://gbdev.io/pandocs/), by Pan of Anthrox and the gbdev community
+- [NESdev Wiki](https://www.nesdev.org/wiki/Nesdev_Wiki), by its contributors
 - [pokeemerald](https://github.com/pret/pokeemerald), by pret (reference only, no code used)
 
 The credits for the code that agblib builds on are in the READMEs of its libraries.

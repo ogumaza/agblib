@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 2.2.0 LANGUAGES C CXX)
+project(agblib VERSION 2.3.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -35,7 +35,7 @@ if (NOT TARGET ntdlib::common)
         endif()
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 8.0 REQUIRED)
+        find_package(ntdlib 9.2 REQUIRED)
     endif()
 endif()
 
@@ -293,6 +293,17 @@ xsflib_add_project_test(agblib chain_of_memories agblib::chain_of_memories)
 xsflib_add_project_library(agblib agb_system src/agb/system.cpp)
 target_link_libraries(agblib_agb_system PUBLIC agblib::agb ntdlib::arm)
 xsflib_add_project_test(agblib agb_system agblib::agb_system)
+
+# The emulator of the Classic NES Series and the Famicom Mini series: the builds, the start of a game up to its NES
+# program, the known programs, and a run of a program that plays one song.
+xsflib_add_project_library(agblib classic_nes src/classic_nes/apu.cpp src/classic_nes/boot.cpp
+                           src/classic_nes/build.cpp src/classic_nes/cartridge.cpp src/classic_nes/disk.cpp
+                           src/classic_nes/disk_system.cpp src/classic_nes/extra_channel.cpp
+                           src/classic_nes/machine.cpp src/classic_nes/player_patch.cpp src/classic_nes/program.cpp)
+target_link_libraries(agblib_classic_nes PUBLIC agblib::agb_system PRIVATE ntdlib::mos6502)
+xsflib_add_project_test(agblib classic_nes agblib::classic_nes)
+xsflib_add_project_test(agblib classic_nes_disk agblib::classic_nes)
+
 xsflib_add_project_library(agblib mp2k_game src/mp2k/game_driver.cpp)
 target_link_libraries(agblib_mp2k_game PUBLIC agblib::mp2k agblib::agb_system)
 xsflib_add_project_library(agblib konami_game src/konami/game_driver.cpp)
