@@ -83,6 +83,9 @@ public:
     // Writes the Thumb bl at address `a` that calls `target`.
     void PutBl(uint32_t a, uint32_t target);
 
+    // Writes `word` at `literal`, and makes the Thumb load at address `a`, an `ldr rX, [pc, #imm]`, read it.
+    void PutLiteral(uint32_t a, uint32_t literal, uint32_t word);
+
     // Writes `code` as the game code in the cartridge's header (0xAC), which detection reads to tell games apart.
     void SetGameCode(std::string_view code);
 
@@ -161,6 +164,12 @@ inline void CartImage::PutBl(uint32_t a, uint32_t target)
     const uint32_t offset = target - (a + 4);
     Put16(a, uint16_t(0xF000 | ((offset >> 12) & 0x7FF)));
     Put16(a + 2, uint16_t(0xF800 | ((offset >> 1) & 0x7FF)));
+}
+
+inline void CartImage::PutLiteral(uint32_t a, uint32_t literal, uint32_t word)
+{
+    Put32(literal, word);
+    Put8(a, uint8_t((literal - ((a + 4) & ~3u)) / 4));
 }
 
 inline void CartImage::SetGameCode(std::string_view code)

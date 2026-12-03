@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 2.1.0 LANGUAGES C CXX)
+project(agblib VERSION 2.2.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -280,6 +280,12 @@ xsflib_add_project_test(agblib engine_software agblib::engine_software)
 xsflib_add_project_library(agblib am3 src/am3/movie.cpp)
 target_link_libraries(agblib_am3 PUBLIC agblib::agb)
 xsflib_add_project_test(agblib am3 agblib::am3)
+
+# The stream player of Kingdom Hearts: Chain of Memories, the player of its ending song: detection and the stream's
+# frames.
+xsflib_add_project_library(agblib chain_of_memories src/chain_of_memories/stream.cpp)
+target_link_libraries(agblib_chain_of_memories PUBLIC agblib::agb)
+xsflib_add_project_test(agblib chain_of_memories agblib::chain_of_memories)
 
 # Enough of a GBA to run a game's sound driver on the ARM interpreter: the memories, the I/O registers, the DMA's
 # immediate transfers and the BIOS's calls that the drivers make. A game's MP2K driver runs on it (mp2k_game) as the

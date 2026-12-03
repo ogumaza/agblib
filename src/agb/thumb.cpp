@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -705,6 +706,21 @@ bool MatchesThumb(const Rom& rom, uint32_t at, std::span<const ThumbPattern> pat
 bool MatchesThumb(const Rom& rom, uint32_t at, std::string_view text)
 {
     return MatchesThumb(rom, at, ParseThumbPattern(text));
+}
+
+bool CheckRoutines(const Rom& rom, std::string_view player, std::span<const RoutineCode> routines, std::string& error)
+{
+    for (const RoutineCode& routine : routines)
+    {
+        const uint32_t at = routine.routine & ~1u;
+        if (!MatchesThumb(rom, at, routine.code))
+        {
+            error = std::string(player) + ": no " + routine.name + " routine at " + Hex(at);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool IsThumbLiteralLoad(const Rom& rom, uint32_t at)

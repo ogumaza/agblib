@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -39,6 +40,19 @@ uint32_t FindFirstThumb(const Rom& rom, std::string_view text);
 // ParseThumbPattern()'s form.
 bool MatchesThumb(const Rom& rom, uint32_t at, std::span<const ThumbPattern> pattern);
 bool MatchesThumb(const Rom& rom, uint32_t at, std::string_view text);
+
+// A routine at a fixed address: a name for messages, the address (bit 0 doesn't count) and the first instructions, in
+// the form that ParseThumbPattern() reads.
+struct RoutineCode
+{
+    const char* name = "";
+    uint32_t routine = 0;
+    const char* code = "";
+};
+
+// Checks the first instructions of each of `routines`. Returns false and sets `error`, after `player` and a colon, for
+// the first that starts with other code.
+bool CheckRoutines(const Rom& rom, std::string_view player, std::span<const RoutineCode> routines, std::string& error);
 
 // Whether the Thumb instruction at `at` is `ldr rX, [pc, #imm]`.
 bool IsThumbLiteralLoad(const Rom& rom, uint32_t at);

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "agblib/agb/thumb.h"
+#include "agblib/chain_of_memories/game.h"
 
 namespace agblib::am3
 {
@@ -15,8 +16,11 @@ namespace
 {
 
 using agblib::agb::BlTarget;
+using agblib::agb::CheckRoutines;
+using agblib::agb::FindRelease;
 using agblib::agb::Hex;
 using agblib::agb::MatchesThumb;
+using agblib::agb::RoutineCode;
 using agblib::agb::ThumbLiteral;
 
 constexpr const char* kName = "am3's movie player";
@@ -75,8 +79,6 @@ constexpr Heap Ewram(uint32_t init)
     return {init, 0x02000000, 0x34000};
 }
 
-constexpr uint16_t kChainOfMemoriesWaitcnt = 0x45B7;
-
 } // namespace
 
 double Movie::LengthMs() const
@@ -92,21 +94,21 @@ const std::vector<Game>& Games()
          {0x081181BD, 0x081181ED, 0x08118345, 0x08118539, 0x08118565},
          {Iwram(0x08000885), Ewram(0x08000861)},
          {0x08000929, 0x08000919, 0x080009D5, 0x080009C5},
-         kChainOfMemoriesWaitcnt,
+         chain_of_memories::kWaitCnt,
          {0x0815C3EC, 0x084E0F34, 0x084F4660, 0x0855CCB4, 0x086FBA14}},
         {"B8CP",
          0,
          {0x08116CDD, 0x08116D0D, 0x08116E65, 0x08117059, 0x08117085},
          {Iwram(0x080008C9), Ewram(0x080008A5)},
          {0x0800096D, 0x0800095D, 0x08000A19, 0x08000A09},
-         kChainOfMemoriesWaitcnt,
+         chain_of_memories::kWaitCnt,
          {0x0812FB24, 0x084B466C, 0x084C7D98, 0x085303EC, 0x086CF14C}},
         {"B8CJ",
          0,
          {0x08118239, 0x08118269, 0x081183C1, 0x081185B5, 0x081185E1},
          {Iwram(0x08000885), Ewram(0x08000861)},
          {0x08000929, 0x08000919, 0x080009D5, 0x080009C5},
-         kChainOfMemoriesWaitcnt,
+         chain_of_memories::kWaitCnt,
          {0x0814FC78, 0x084D47D8, 0x084E7F04, 0x08550558, 0x086EF2B8}},
     };
     return kGames;
@@ -197,58 +199,36 @@ bool ReadPlayRoutines(const Rom& rom, uint32_t play, PlayRoutines& routines, std
 
 bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
 {
-    info = DriverInfo();
-    const std::string code = rom.GameCode();
-    const Game* game = nullptr;
-    for (const Game& g : Games())
-    {
-        if (code == g.code && rom.Version() == g.version)
-        {
-            game = &g;
-        }
-    }
-
-    if (game == nullptr)
+    if (!FindRelease(rom, Games(), info))
     {
         return false;
     }
 
-    info.game = *game;
-    const GameRoutines& r = game->routines;
+    const GameRoutines& r = info.game.routines;
     if (!ReadPlayRoutines(rom, r.play, info.play, error))
     {
         return false;
     }
 
-    struct Check
-    {
-        const char* name;
-        uint32_t routine;
-        const char* code;
-    };
-    std::vector<Check> checks = {
+    std::vector<RoutineCode> checks = {
         {"init", r.init, kInitCode},
         {"open", r.open, kOpenCode},
         {"close", r.close, kCloseCode},
         {"tick", r.tick, kTickCode},
     };
-    for (const Heap& heap : game->heaps)
+    for (const Heap& heap : info.game.heaps)
     {
         checks.push_back({"heap", heap.init, kHeapCode});
     }
 
-    for (const uint32_t allocator : game->allocators)
+    for (const uint32_t allocator : info.game.allocators)
     {
         checks.push_back({"allocator", allocator, kAllocatorCode});
     }
 
-    for (const Check& check : checks)
+    if (!CheckRoutines(rom, kName, checks, error))
     {
-        if (!MatchesThumb(rom, check.routine & ~1u, check.code))
-        {
-            error = std::string(kName) + ": no " + check.name + " routine at " + Hex(check.routine & ~1u);
-            return false;
-        }
+        return false;
     }
 
     if (ThumbLiteral(rom, (r.open & ~1u) + kOpenContextLoad) != info.play.context ||
@@ -258,7 +238,7 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
         return false;
     }
 
-    for (const uint32_t address : game->movies)
+    for (const uint32_t address : info.game.movies)
     {
         Movie movie;
         if (!ReadMovie(rom, address, movie, error))
@@ -269,7 +249,7 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
         info.movies.push_back(movie);
     }
 
-    info.log.push_back(std::string(kName) + " (" + code + "): play at " + Hex(r.play & ~1u) + ", " +
+    info.log.push_back(std::string(kName) + " (" + info.game.code + "): play at " + Hex(r.play & ~1u) + ", " +
                        std::to_string(info.movies.size()) + " movies");
     for (size_t i = 0; i < info.movies.size(); i++)
     {

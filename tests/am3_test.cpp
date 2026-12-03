@@ -61,11 +61,9 @@ CartImage PlayCart()
     CartImage image(kImageSize);
     image.PutHalfwords(kPlay, std::vector<uint16_t>(std::begin(kPlayHead), std::end(kPlayHead)));
     const uint32_t literal = kPlay + 0x1F8;
-    image.Put32(literal, kContextWord);
     for (const uint32_t load : {0x0Au, 0x2Eu, 0x50u, 0x5Eu})
     {
-        const uint32_t base = (kPlay + load + 4) & ~3u;
-        image.Put8(kPlay + load, uint8_t((literal - base) / 4));
+        image.PutLiteral(kPlay + load, literal, kContextWord);
     }
 
     for (const Call& call : kCalls)

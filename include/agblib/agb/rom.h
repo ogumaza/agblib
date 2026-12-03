@@ -147,6 +147,25 @@ private:
     std::vector<std::vector<uint8_t>> gsf_reserved_;
 };
 
+// Resets `info`, and sets its `game` to the entry of `games` with the game code and the software version of `rom`, the
+// entry's members `code` and `version`. Returns false when there is none.
+template <typename Game, typename Info>
+bool FindRelease(const Rom& rom, const std::vector<Game>& games, Info& info)
+{
+    info = Info();
+    const std::string code = rom.GameCode();
+    for (const Game& game : games)
+    {
+        if (code == game.code && rom.Version() == game.version)
+        {
+            info.game = game;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // Returns the `count` bytes of `rom` from `address` on in hex. Each byte comes out as two capital digits and a space.
 // The listings of a song's commands show each command's bytes this way.
 std::string HexBytes(const Rom& rom, uint32_t address, uint32_t count);
