@@ -147,7 +147,7 @@ public:
         }
         if (size > kLargestRom)
         {
-            throw std::invalid_argument("a GBA ROM can't hold more than 32 MiB");
+            throw agb::NoRoom(agb::RoomKind::kRom, "a GBA ROM can't hold more than 32 MiB");
         }
 
         image_.resize(size);
@@ -238,8 +238,8 @@ public:
                 at = AlignUp(end_of_regions + 4 - remainder, 4) - 4 + remainder;
                 if (at + bytes > kLargestRom)
                 {
-                    throw std::invalid_argument(
-                        "the regions that outgrow their places don't fit in a GBA ROM's 32 MiB");
+                    throw agb::NoRoom(agb::RoomKind::kRom,
+                                      "the regions that outgrow their places don't fit in a GBA ROM's 32 MiB");
                 }
 
                 end_of_regions = at + bytes;

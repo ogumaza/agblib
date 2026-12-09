@@ -307,39 +307,13 @@ void Sequencer::MemAcc(Track& track, const ntdlib::commands::Command& command)
     uint8_t& byte = memory_[command.index];
     const auto value = uint8_t(command.value.value);
     const uint8_t operand = command.value.source == ntdlib::commands::Source::kVariable ? memory_[value] : value;
-    bool jump = false;
-    switch (command.kind)
+    if (command.kind >= Kind::kSetVariable && command.kind <= Kind::kSubtractVariable)
     {
-    case Kind::kSetVariable:
-        byte = operand;
+        byte = MemAccChange(int(command.kind) - int(Kind::kSetVariable), byte, operand);
         return;
-    case Kind::kAddVariable:
-        byte = uint8_t(byte + operand);
-        return;
-    case Kind::kSubtractVariable:
-        byte = uint8_t(byte - operand);
-        return;
-    case Kind::kJumpIfEqual:
-        jump = byte == operand;
-        break;
-    case Kind::kJumpIfNotEqual:
-        jump = byte != operand;
-        break;
-    case Kind::kJumpIfGreater:
-        jump = byte > operand;
-        break;
-    case Kind::kJumpIfGreaterOrEqual:
-        jump = byte >= operand;
-        break;
-    case Kind::kJumpIfLessOrEqual:
-        jump = byte <= operand;
-        break;
-    default:
-        jump = byte < operand;
-        break;
     }
 
-    if (jump)
+    if (MemAccJumps(int(command.kind) - int(Kind::kJumpIfEqual), byte, operand))
     {
         track.position = command.target;
     }

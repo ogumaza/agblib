@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "xsflib/bytes.h"
 #include "xsflib/text.h"
 
 namespace agblib::alphadream
@@ -503,7 +504,7 @@ bool IsBareWait(const Command& item)
 // on.
 bool InReach(const std::vector<uint32_t>& offsets, uint32_t start, uint32_t target)
 {
-    return offsets[target] >= start && offsets[target] - start < kTrackReach;
+    return xsflib::Holds(kTrackReach, start, offsets[target], 1);
 }
 
 // Follows each of the first `tracks` tracks of `items` as the driver does, with the items at `offsets`. Throws

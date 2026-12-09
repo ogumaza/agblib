@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "agblib/agb/gba.h"
+#include "agblib/agb/noise.h"
 #include "agblib/agb/rom.h"
 #include "agblib/rd1/driver.h"
 #include "agblib/rd1/instruments.h"
@@ -38,7 +39,6 @@ using agblib::rd1::ProgramInstrument;
 using agblib::rd1::PsgSetting;
 using agblib::rd1::ReadInstrument;
 using agblib::rd1::Sweeps;
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
 using agblib::sequence_export::agb::AddTuning;
 using agblib::sequence_export::agb::AddVolumeEnvelope;
@@ -50,14 +50,11 @@ using agblib::sequence_export::agb::KeyHz;
 using agblib::sequence_export::agb::KeyTuning;
 using agblib::sequence_export::agb::kFifoLevel;
 using agblib::sequence_export::agb::kInstant;
-using agblib::sequence_export::agb::kLoopGuard;
 using agblib::sequence_export::agb::kMiddleC;
-using agblib::sequence_export::agb::kMinLoop;
+using agblib::agb::kNoiseClock;
 using agblib::sequence_export::agb::kPsgLevelPerVolume;
 using agblib::sequence_export::agb::kSilent;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 using agblib::sequence_export::agb::SetCycle;
 using agblib::sequence_export::agb::SettingCents;
 using agblib::sequence_export::agb::Sf2File;
@@ -83,7 +80,7 @@ constexpr int kStepPoints = 8;
 // spreads the power wider, and a player at 44.1 or 48 kHz loses the top of it.
 constexpr uint32_t kNoiseRate = 32768;
 constexpr uint32_t kNoisePoints = kNoiseRate;
-constexpr uint32_t kNoiseStep = 524288 / kNoiseRate; // the LFSR's clock with a divisor of 1, in steps a point
+constexpr uint32_t kNoiseStep = kNoiseClock / kNoiseRate; // the LFSR's clock with a divisor of 1, in steps a point
 
 // The keys that the noise's table covers. The driver clamps the key to this range (0x080F29D6).
 constexpr int kNoiseLow = 0x15;
@@ -216,7 +213,7 @@ public:
         s.name = AddressName("Sample", address);
         s.sample_rate = rate;
         s.original_key = uint8_t(root);
-        s.data.reserve(points + kMinLoop + kLoopGuard);
+        s.data.reserve(points + sf2::kMinLoop + sf2::kLoopPadding);
         for (uint32_t i = 0; i < points; i++)
         {
             s.data.push_back(int16_t(rom_.S8(data + i) * 256));
@@ -226,8 +223,7 @@ public:
         {
             s.loop_start = loop_start;
             s.loop_end = loop_end;
-            LengthenLoop(s);
-            AddLoopGuard(s);
+            sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
         }
 
         file_.samples.push_back(std::move(s));
@@ -304,7 +300,7 @@ public:
         AppendNoise(s, nr43, kNoisePoints, kNoiseStep, kPsgShare);
         s.loop_start = 0;
         s.loop_end = uint32_t(s.data.size());
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, 0, sf2::kLoopPadding);
         file_.samples.push_back(std::move(s));
         noises_[nr43] = int(file_.samples.size()) - 1;
 
@@ -600,7 +596,8 @@ Sf2File InstrumentSet::Build() const
         const std::string name = AddressName("Instrument", address);
         file.instruments.push_back(MakeInstrument(name, std::move(zones)));
         MoveSharedGenerators(file.instruments.back());
-        file.presets.push_back(MakePreset(name, uint16_t(bank), uint16_t(program), int(file.instruments.size()) - 1));
+        file.presets.push_back(
+            sf2::InstrumentPreset(name, uint16_t(bank), uint16_t(program), uint16_t(file.instruments.size() - 1)));
     }
 
     return file;

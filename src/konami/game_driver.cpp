@@ -179,7 +179,7 @@ bool GameDriver::Frame()
         }
 
         // Step past the stop address.
-        cpu.SetStopAddress(0xFFFFFFFF);
+        cpu.SetStopAddress(ntdlib::arm::kNoStopAddress);
         const uint64_t step = cpu.Cycles();
         cpu.Run(1);
         left -= std::min(left, cpu.Cycles() - step);

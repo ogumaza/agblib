@@ -9,6 +9,7 @@
 
 #include "seqlib/testing/check.h"
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/frontline_mod/driver.h"
 #include "agblib/frontline_mod/player.h"
@@ -132,6 +133,21 @@ void TestFade()
 
 } // namespace
 
+void TestStartSteps()
+{
+    // The start is one call of the game's start routine, with the module, the order and the fade step from the song.
+    DriverInfo info;
+    info.start = 0x08000201;
+
+    const std::vector<agb::GameStep> start = StartSteps(info, 0x08010000, 3, kFullVolume);
+
+    SEQLIB_CHECK_EQ(start.size(), 1u);
+    SEQLIB_CHECK_EQ(start[0].address, 0x08000201u);
+    SEQLIB_CHECK(start[0].values == (std::vector<uint32_t>{0x08010000, 3, uint32_t(kFullVolume)}));
+    SEQLIB_CHECK_EQ(start[0].size, 0);
+    SEQLIB_CHECK_EQ(start[0].song_values, 0b111);
+}
+
 int RunTests()
 {
     TestReadModule();
@@ -139,6 +155,7 @@ int RunTests()
     TestNoDriver();
     TestOutput();
     TestFade();
+    TestStartSteps();
 
     return seqlib::testing::Summary("frontline_mod");
 }

@@ -14,12 +14,8 @@
 namespace agblib::sequence_export::quintet
 {
 
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
-using agblib::sequence_export::agb::kLoopGuard;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 SoundfontBuilder::SoundfontBuilder(const Rom& rom, int songs, uint32_t noise_rate)
     : rom_(rom), banks_(songs), psg_(noise_rate)
 {
@@ -82,12 +78,11 @@ int SoundfontBuilder::PcmSample(const PcmSound& sound)
     {
         out.loop_start = sound.first;
         out.loop_end = sound.first + loop_length;
-        LengthenLoop(out);
-        AddLoopGuard(out);
+        sf2::UnrollLoop(out, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
     else
     {
-        out.data.insert(out.data.end(), kLoopGuard, int16_t(0));
+        out.data.insert(out.data.end(), sf2::kLoopPadding, int16_t(0));
     }
 
     file_.samples.push_back(std::move(out));
@@ -114,7 +109,7 @@ int SoundfontBuilder::AddInstrument(const std::string& name, std::vector<sf2::Zo
 
 void SoundfontBuilder::AddPreset(const std::string& name, int bank, int program, int instrument)
 {
-    file_.presets.push_back(MakePreset(name, uint16_t(bank), uint16_t(program), instrument));
+    file_.presets.push_back(sf2::InstrumentPreset(name, uint16_t(bank), uint16_t(program), uint16_t(instrument)));
 }
 
 } // namespace agblib::sequence_export::quintet

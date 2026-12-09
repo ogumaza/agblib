@@ -71,6 +71,71 @@ enum Xcommand : uint8_t
 // The size of the memory area that kCmdMemAcc reads and writes: a byte offset reaches 256 bytes.
 constexpr size_t kMemAccSize = 256;
 
+// Returns a byte of the memory area, `byte`, after kCmdMemAcc's change `change` with `value`: 0 sets the byte to the
+// value, 1 adds the value and 2 subtracts it. Operations 0-2 change the byte with the command's value, and 3-5 with the
+// byte that the value names. The operation modulo 3 gives the change.
+constexpr uint8_t MemAccChange(int change, uint8_t byte, uint8_t value)
+{
+    switch (change)
+    {
+    case 0:
+        return value;
+    case 1:
+        return uint8_t(byte + value);
+    default:
+        return uint8_t(byte - value);
+    }
+}
+
+// Returns true if kCmdMemAcc's comparison `comparison` of a byte of the memory area, `byte`, with `operand` holds: 0
+// equal, 1 not equal, 2 greater, 3 greater or equal, 4 less or equal and 5 less. The command jumps when it holds.
+// Operations 6-11 compare the byte with the command's value, and 12-17 with the byte that the value names. The
+// operation modulo 6 gives the comparison.
+constexpr bool MemAccJumps(int comparison, uint8_t byte, uint8_t operand)
+{
+    switch (comparison)
+    {
+    case 0:
+        return byte == operand;
+    case 1:
+        return byte != operand;
+    case 2:
+        return byte > operand;
+    case 3:
+        return byte >= operand;
+    case 4:
+        return byte <= operand;
+    default:
+        return byte < operand;
+    }
+}
+
+// The number of kCmdMemAcc's operations: 0 to 17. The command reader keeps a command with a higher operation as one
+// that it doesn't decode.
+constexpr uint8_t kMemAccOperations = 18;
+
+// What kCmdMemAcc's operation does: whether it compares the byte and jumps (6-17) or changes it (0-5), its code, and
+// whether its operand is the byte that the command's value names (3-5 and 12-17) or the value itself.
+struct MemAccOperation
+{
+    bool jumps = false;
+    int code = 0;       // the change for MemAccChange() (the operation modulo 3), or the comparison for MemAccJumps()
+                        // (the operation modulo 6)
+    bool named = false; // the operand is the byte of the memory area that the value names
+};
+
+// Returns what kCmdMemAcc's operation `operation` does. An operation from kMemAccOperations on decodes as a comparison
+// by the same rule.
+constexpr MemAccOperation MemAccOperationOf(uint8_t operation)
+{
+    if (operation < 6)
+    {
+        return {false, operation % 3, operation >= 3};
+    }
+
+    return {true, operation % 6, operation >= 12};
+}
+
 // Returns true if a command ends the track: kCmdFine, and the command numbers that the driver's command table gives the
 // same handler.
 bool EndsTrack(uint8_t command);

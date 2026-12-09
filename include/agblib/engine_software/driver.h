@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 
 namespace agblib::engine_software
@@ -283,16 +284,8 @@ struct DriverInfo
     double OutputRate() const;
 };
 
-// A step of the game's code that sets up the driver or starts a song: a call of a Thumb routine with up to four
-// arguments, or a store of `size` bytes (1, 2 or 4) of `values[0]` at `address`. A step with `later_start` runs only
-// at a start after the game's first music since power-on (xsflib/player/power_on.h).
-struct GameStep
-{
-    uint32_t address = 0;         // the routine, with bit 0 set, or the address of the store
-    std::vector<uint32_t> values; // the call's arguments, or the store's value
-    int size = 0;                 // 0 for a call
-    bool later_start = false;
-};
+// A step of the game's code that sets up the driver or starts a song.
+using agblib::agb::GameStep;
 
 // Returns the game's set-up of its sound manager and of the driver, with the manager's object at
 // `info.build.manager.object` and its block of fields after it: the manager's set-up without its allocation of the
@@ -305,7 +298,8 @@ std::vector<GameStep> SetUpSteps(const DriverInfo& info);
 // start begins with the store of the clip table's centre for the song's channels. The play makes the same store before
 // any mix. A store of 0 at that centre follows, marked `later_start`: a later start finds a built table there
 // (kPowerOnClick in known_bugs.h). A start with `frame_in_start` then runs the manager's routine of the vertical count
-// before the manager's start, and a start with `step_in_start` ends with the manager's step of the ramp.
+// before the manager's start, and a start with `step_in_start` ends with the manager's step of the ramp. The song's
+// values (GameStep::song_values) are the centre, the song's number and the frames of the ramp.
 std::vector<GameStep> StartSteps(const DriverInfo& info, int song);
 
 // Returns the clip table's entries for `music_channels` music channels, as the table's build (0x08001660) sizes it: 256

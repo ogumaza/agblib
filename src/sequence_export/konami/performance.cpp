@@ -288,9 +288,38 @@ public:
     {
     }
 
-    // Returns what started a note on `track` at `frame`.
-    Started Find(int track, uint32_t frame) const
+    // Returns what started a note on `track` at `frame`, where its channel plays the output of track `played`
+    // (ConvertedNote::played). Outside the Dungeon Dice Monsters revision, the commands of that track started it.
+    Started Find(int track, uint32_t frame, int played) const
     {
+        if (revision_ != Revision::kDungeonDiceMonsters)
+        {
+            const bool next = played != track;
+            if (const Command* c = InFrame(played, frame, /*notes=*/true, next))
+            {
+                return {played, NoteCause::kNote, c};
+            }
+            // A volume command restarts a PSG channel. A call or a return can follow it in the frame.
+            const auto volume = [](const RanCommand& ran)
+            {
+                return ran.command->op == Op::kVolume;
+            };
+            if (const Command* c = LastInFrame(played, frame, volume))
+            {
+                return {played, NoteCause::kOther, c};
+            }
+            if (const Command* c = InFrame(played, frame, /*notes=*/false, /*next_track=*/false))
+            {
+                return {played, NoteCause::kOther, c};
+            }
+            if (const Command* c = BeforeFrame(played, frame, next))
+            {
+                return {played, NoteCause::kEarlier, c};
+            }
+
+            return {};
+        }
+
         // A note command of the track's.
         if (const Command* c = InFrame(track, frame, /*notes=*/true, /*next_track=*/false))
         {
@@ -298,7 +327,7 @@ public:
         }
 
         // A note command of the track before it, whose note plays on this track.
-        const bool from_before = FromTrackBefore(track);
+        const bool from_before = track > 0;
         if (from_before)
         {
             if (const Command* c = InFrame(track - 1, frame, /*notes=*/true, /*next_track=*/true))
@@ -339,18 +368,6 @@ public:
     }
 
 private:
-    // Returns true if a note on `track` can come from the track before it.
-    bool FromTrackBefore(int track) const
-    {
-        if (track == 0)
-        {
-            return false;
-        }
-
-        return revision_ == Revision::kDungeonDiceMonsters ||
-               (agblib::konami::OlderOutputStage(revision_) && IsPsgTrack(track));
-    }
-
     // Returns true if `ran` is a note of its track, or with `next_track` a note that can play on the next track.
     bool IsNote(const RanCommand& ran, bool next_track) const
     {
@@ -366,6 +383,13 @@ private:
     // Returns the last note command, or else with `notes` false the last other command, of `track` in `frame`.
     const Command* InFrame(int track, uint32_t frame, bool notes, bool next_track) const
     {
+        return LastInFrame(track, frame, [&](const RanCommand& ran) { return !notes || IsNote(ran, next_track); });
+    }
+
+    // Returns the last command of `track` in `frame` for which `wanted` returns true.
+    template <typename Wanted>
+    const Command* LastInFrame(int track, uint32_t frame, Wanted wanted) const
+    {
         const std::vector<RanCommand>& commands = commands_[size_t(track)];
         const auto after = std::upper_bound(commands.begin(), commands.end(), frame,
                                             [](uint32_t f, const RanCommand& ran) { return f < ran.frame; });
@@ -376,7 +400,7 @@ private:
             {
                 break;
             }
-            if (!notes || IsNote(*it, next_track))
+            if (wanted(*it))
             {
                 return it->command;
             }
@@ -448,7 +472,7 @@ Performance PerformSong(const Rom& rom, const DriverInfo& info, int song, const 
         const uint32_t number = uint32_t(n.bank) * 128 + uint32_t(n.program);
         agb::AddPresetEvent(events, preset[size_t(n.track)], n.on_frame, number);
 
-        const Started started = starts.Find(n.track, n.on_frame);
+        const Started started = starts.Find(n.track, n.on_frame, n.played);
         ntdlib::sequence_export::NoteCommand command;
         if (started.command)
         {

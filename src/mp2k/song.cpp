@@ -43,27 +43,6 @@ constexpr int kMaxTrackCommands = 1000000;
 // Maximum number of commands DumpSong() lists per track.
 constexpr int kMaxListedCommands = 200000;
 
-// Returns true if kCmdMemAcc's conditional operation `op` jumps, for a byte `value` of the memory area and an operand
-// `operand`.
-bool MemAccJumps(uint8_t op, uint8_t value, uint8_t operand)
-{
-    switch (op % 6)
-    {
-    case 0:
-        return value == operand;
-    case 1:
-        return value != operand;
-    case 2:
-        return value > operand;
-    case 3:
-        return value >= operand;
-    case 4:
-        return value <= operand;
-    default:
-        return value < operand;
-    }
-}
-
 // Returns true if `e` is a wait: a wait command, or extended command kXcmdWait.
 bool IsWait(const Event& e)
 {
@@ -649,6 +628,10 @@ TrackLayout ScanTrack(const Rom& rom, uint32_t address, int note_arguments)
             ties.erase(ties.find(key));
         }
 
+        // kCmdMemAcc's operation, and its operand: the value, or the byte of the area that the value names.
+        const MemAccOperation memacc = MemAccOperationOf(e.arg[0]);
+        const auto memacc_operand = [&] { return memacc.named ? memory[e.arg[2]] : e.arg[2]; };
+
         if (c == kCmdPatt)
         {
             if (!walk.Call(e))
@@ -661,8 +644,7 @@ TrackLayout ScanTrack(const Rom& rom, uint32_t address, int note_arguments)
             walk.Return();
         }
         else if (c == kCmdGoto || (c == kCmdRept && e.arg[0] == 0) ||
-                 (c == kCmdMemAcc && e.args == 7 &&
-                  MemAccJumps(e.arg[0], memory[e.arg[1]], e.arg[0] >= 12 ? memory[e.arg[2]] : e.arg[2])))
+                 (c == kCmdMemAcc && e.args == 7 && MemAccJumps(memacc.code, memory[e.arg[1]], memacc_operand())))
         {
             // An unconditional jump back to a command played before is the track's loop.
             const auto found = first.find(walk.PlaceOf(e.target));
@@ -680,12 +662,10 @@ TrackLayout ScanTrack(const Rom& rom, uint32_t address, int note_arguments)
         {
             walk.Repeat(e);
         }
-        else if (c == kCmdMemAcc && e.arg[0] < 6)
+        else if (c == kCmdMemAcc && !memacc.jumps)
         {
-            // Operations 0-2 combine the byte with the value, and 3-5 with another byte of the area.
             uint8_t& byte = memory[e.arg[1]];
-            const uint8_t value = e.arg[0] >= 3 ? memory[e.arg[2]] : e.arg[2];
-            byte = e.arg[0] % 3 == 0 ? value : e.arg[0] % 3 == 1 ? uint8_t(byte + value) : uint8_t(byte - value);
+            byte = MemAccChange(memacc.code, byte, memacc_operand());
         }
     }
 

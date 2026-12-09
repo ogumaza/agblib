@@ -10,6 +10,7 @@
 
 #include "agblib/agb/apu.h"
 #include "agblib/agb/gba.h"
+#include "agblib/agb/noise.h"
 
 namespace agblib::agb
 {
@@ -59,9 +60,6 @@ constexpr uint8_t kDuties[4] = {0x01, 0x81, 0x87, 0x7E};
 constexpr uint32_t kSquareStepCycles = 16;
 constexpr uint32_t kWaveStepCycles = 8;
 
-// The noise's clock shifts from 14 on stop its counter.
-constexpr int kNoiseShifts = 14;
-
 uint32_t SquarePeriod(uint16_t frequency)
 {
     return (2048u - frequency) * kSquareStepCycles;
@@ -72,12 +70,19 @@ uint32_t WavePeriod(uint16_t frequency)
     return (2048u - frequency) * kWaveStepCycles;
 }
 
-// The noise's frequency is 524,288 Hz / r / 2^(s+1), with r = 0.5 for a ratio of 0.
+// The cycles of a step of the noise's clock at NR43 setting `nr43` (NoiseDivisor()).
 uint32_t NoisePeriod(uint8_t nr43)
 {
-    const uint32_t ratio = nr43 & 7u;
-    const uint32_t shift = nr43 >> 4;
-    return ratio ? ratio << (shift + 6) : 1u << (shift + 5);
+    return uint32_t(kSecondCycles / kNoiseClock) * NoiseDivisor(nr43);
+}
+
+// Returns the noise's LFSR `lfsr` after a step of its clock, and sets `carry` to the bit that the step shifts out. A
+// carry XORs the taps of NR43 setting `nr43` into the LFSR: 0x60 for the 7-bit sequence (bit 3), else 0x6000.
+uint16_t StepNoise(uint16_t lfsr, uint8_t nr43, bool& carry)
+{
+    carry = (lfsr & 1) != 0;
+    const auto shifted = uint16_t(lfsr >> 1);
+    return carry ? uint16_t(shifted ^ ((nr43 & 8) ? 0x60u : 0x6000u)) : shifted;
 }
 
 } // namespace

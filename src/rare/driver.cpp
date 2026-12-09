@@ -25,6 +25,7 @@ using agblib::agb::ArmPattern;
 using agblib::agb::FindArm;
 using agblib::agb::FindThumb;
 using agblib::agb::Hex;
+using agblib::agb::IsThumbBl;
 using agblib::agb::MatchesThumb;
 using agblib::agb::ParseThumbPattern;
 using agblib::agb::ThumbLiteral;
@@ -193,12 +194,6 @@ bool IsLdrLiteral(uint16_t h, int reg)
     return (h >> 8) == (0x48 | reg);
 }
 
-// Returns true if a Thumb BL instruction starts at `at`.
-bool IsBl(const Rom& rom, uint32_t at)
-{
-    return (rom.U16(at) & 0xF800) == 0xF000 && (rom.U16(at + 2) & 0xF800) == 0xF800;
-}
-
 // Returns the channels from `first` to `last` as a mask, or 0 if they aren't a range of channels.
 uint16_t ChannelRange(uint32_t first, uint32_t last)
 {
@@ -307,8 +302,8 @@ bool ReadTableSetup(const Rom& rom, const InitCode& init, DriverInfo& info)
     {
         if (!IsLdrLiteral(rom.U16(at), 0) || !IsLdrLiteral(rom.U16(at + 2), 1) || rom.U16(at + 4) != 0x6001 ||
             !IsLdrLiteral(rom.U16(at + 6), 0) || !IsLdrLiteral(rom.U16(at + 8), 1) || rom.U16(at + 10) != 0x6001 ||
-            !IsLdrLiteral(rom.U16(at + 12), 0) || !IsBl(rom, at + 14) || (rom.U16(at + 18) >> 8) != 0x20 ||
-            !IsBl(rom, at + 20))
+            !IsLdrLiteral(rom.U16(at + 12), 0) || !IsThumbBl(rom, at + 14) || (rom.U16(at + 18) >> 8) != 0x20 ||
+            !IsThumbBl(rom, at + 20))
         {
             continue;
         }

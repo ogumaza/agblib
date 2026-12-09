@@ -22,8 +22,13 @@
 namespace
 {
 
+using agblib::agb::InEwram;
+using agblib::agb::InIwram;
+using agblib::agb::InWorkRam;
 using agblib::agb::kEwramBase;
+using agblib::agb::kEwramSize;
 using agblib::agb::kIwramBase;
+using agblib::agb::kIwramSize;
 using agblib::agb::kRegSoundCntH;
 using agblib::agb::kRegVcount;
 using agblib::agb::kRomBase;
@@ -338,6 +343,57 @@ void TestIo()
     CallThumb(system, kStore16, {kRegSoundCntH, 0x9A0C});
     XSFLIB_CHECK(writes.size() == 1 && writes[0] == (std::array<uint32_t, 3>{kRegSoundCntH, 2, 0x9A0C}));
     XSFLIB_CHECK(CallThumb(system, kLoad16, {kRegSoundCntH}) == 0x9A0C);
+
+    // The I/O registers end at 0x040003FF. The byte after them isn't mapped: it reads 0, keeps no write and counts.
+    system.Store(0x040003FF, 1, 0xAB);
+    XSFLIB_CHECK(system.Load(0x040003FF, 1) == 0xAB);
+    const uint64_t unmapped = system.UnmappedAccesses();
+    system.Store(0x04000400, 1, 0xCD);
+    XSFLIB_CHECK(system.Load(0x04000400, 1) == 0);
+    XSFLIB_CHECK(system.UnmappedAccesses() == unmapped + 2);
+}
+
+// InWorkRam takes a range that is all in EWRAM or all in IWRAM, and no range larger than its memory.
+void TestInWorkRam()
+{
+    XSFLIB_CHECK(InWorkRam(kEwramBase, kEwramSize));
+    XSFLIB_CHECK(InWorkRam(kEwramBase + kEwramSize - 4, 4));
+    XSFLIB_CHECK(!InWorkRam(kEwramBase + kEwramSize - 3, 4));
+    XSFLIB_CHECK(InWorkRam(kIwramBase, kIwramSize));
+    XSFLIB_CHECK(InWorkRam(kIwramBase + kIwramSize - 1, 1));
+    XSFLIB_CHECK(!InWorkRam(kIwramBase + kIwramSize, 1));
+    XSFLIB_CHECK(!InWorkRam(kEwramBase - 1, 1));
+
+    // A range larger than IWRAM, at an address in IWRAM or past it, is in neither memory.
+    XSFLIB_CHECK(!InWorkRam(kIwramBase, kIwramSize + 4));
+    XSFLIB_CHECK(!InWorkRam(kIwramBase + 0x100, 0x10000));
+    XSFLIB_CHECK(!InWorkRam(kRomBase, 0x10000));
+}
+
+// InEwram and InIwram take a range that is all in their memory, up to its last byte, and nothing before or past it.
+void TestInEwramAndIwram()
+{
+    XSFLIB_CHECK(InEwram(kEwramBase, 1));
+    XSFLIB_CHECK(InEwram(kEwramBase, kEwramSize));
+    XSFLIB_CHECK(InEwram(kEwramBase + kEwramSize - 1, 1));
+    XSFLIB_CHECK(InEwram(kEwramBase + kEwramSize - 4, 4));
+    XSFLIB_CHECK(!InEwram(kEwramBase - 1, 1));
+    XSFLIB_CHECK(!InEwram(kEwramBase + kEwramSize, 1));
+    XSFLIB_CHECK(!InEwram(kEwramBase + kEwramSize - 3, 4));
+    XSFLIB_CHECK(!InEwram(kIwramBase, 1));
+
+    XSFLIB_CHECK(InIwram(kIwramBase, 1));
+    XSFLIB_CHECK(InIwram(kIwramBase, kIwramSize));
+    XSFLIB_CHECK(InIwram(kIwramBase + kIwramSize - 1, 1));
+    XSFLIB_CHECK(InIwram(kIwramBase + kIwramSize - 12, 12));
+    XSFLIB_CHECK(!InIwram(kIwramBase - 1, 1));
+    XSFLIB_CHECK(!InIwram(kIwramBase + kIwramSize, 1));
+    XSFLIB_CHECK(!InIwram(kIwramBase + kIwramSize - 11, 12));
+    XSFLIB_CHECK(!InIwram(kEwramBase, 1));
+
+    // A range whose end passes 0xFFFFFFFF is in neither memory.
+    XSFLIB_CHECK(!InIwram(0xFFFFFF00, 0x200));
+    XSFLIB_CHECK(!InEwram(0xFFFFFF00, 0x200));
 }
 
 void TestSwiHook()
@@ -553,6 +609,8 @@ int main()
     TestCpuSet();
     TestDma();
     TestIo();
+    TestInWorkRam();
+    TestInEwramAndIwram();
     TestSwiHook();
     TestSnapshot();
     TestMarkRomReads();

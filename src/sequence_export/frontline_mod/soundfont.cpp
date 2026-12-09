@@ -45,7 +45,7 @@ Sf2File InstrumentSet::Build(const Rom& rom) const
         return Signed8Sample(rom, played.points, count, name, played.rate, kRootKey, Loops(played), played.loop_start);
     };
 
-    return instruments_.Build(make_sample);
+    return instruments_.Build<Sf2File>(make_sample);
 }
 
 } // namespace agblib::sequence_export::frontline_mod

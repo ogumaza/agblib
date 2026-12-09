@@ -23,6 +23,7 @@
 #include "ntdlib/commands/sequence.h"
 #include "ntdlib/sar/layout.h"
 
+#include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
 #include "agblib/quintet/commands.h"
 #include "agblib/quintet/driver.h"
@@ -64,8 +65,8 @@ Layout Cut(const Rom& rom, std::span<const DriverInfo> files);
 
 // The ROM's bytes from its pieces, its fields and its rooms. Throws std::invalid_argument for a piece of padding, a
 // sequence piece without a sequence, a field that isn't in a run or names a place that isn't in the pieces, a distance
-// past 2 bytes, an entry of a channel that names no item of its sequence, and a list that outgrows its room. Throws the
-// exceptions of EncodeSequence.
+// past 2 bytes, an entry of a channel that names no item of its sequence, and a list that outgrows its room. The last
+// is an agb::NoRoom. Throws the exceptions of EncodeSequence.
 std::vector<uint8_t> Join(const Traits& traits, std::span<const ntdlib::commands::Sequence> sequences,
                           std::span<const ntdlib::sar::Piece> pieces, std::span<const ntdlib::sar::Field> fields,
                           std::span<const Room> rooms);

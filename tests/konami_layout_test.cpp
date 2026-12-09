@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -18,8 +19,10 @@
 #include "ntdlib/sar/layout.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
+#include "xsflib/testing/kind_of.h"
 
 #include "agb_test_util.h"
+#include "agblib/agb/layout.h"
 #include "agblib/konami/commands.h"
 #include "agblib/konami/driver.h"
 #include "agblib/konami/layout.h"
@@ -32,7 +35,9 @@ using xsflib::testing::Check;
 namespace
 {
 
+using agblib::agb::NoRoom;
 using agblib::testing::agb_tests::RomOf;
+using xsflib::testing::KindOf;
 
 namespace konami = agblib::konami;
 namespace sar = ntdlib::sar;
@@ -369,7 +374,8 @@ void TestFiller()
 
     Grow(layout.sequences[0], 0x1000);
     Grow(layout.sequences[1], 0xDF0);
-    Check(JoinThrows(layout, {}, "32 MiB"), "without filler runs, a full ROM refuses a song that outgrows its place");
+    Check(KindOf<NoRoom>([&] { konami::Join(layout, {}); }) == agblib::agb::RoomKind::kRom,
+          "without filler runs, a full ROM refuses a song that outgrows its place");
 
     // Song A takes the run of 0xFF, and song B doesn't fit in what remains of it. It takes the run of zeros.
     konami::JoinOptions options;
@@ -497,7 +503,8 @@ void TestRefusals()
     {
         Layout layout = cut;
         layout.pieces.emplace_back(std::vector<uint8_t>(konami::kLargestRom, 0));
-        Check(JoinThrows(layout, {}, "32 MiB"), "a ROM past 32 MiB is refused");
+        Check(KindOf<NoRoom>([&] { konami::Join(layout, {}); }) == agblib::agb::RoomKind::kRom,
+              "a ROM past 32 MiB is refused");
     }
 }
 

@@ -303,14 +303,6 @@ inline void PutMasterHandler(CartImage& image, uint32_t at)
     }
 }
 
-// Returns the two halfwords of a Thumb `bl` at `at` to `target`.
-inline std::vector<uint16_t> ThumbCall(uint32_t at, uint32_t target)
-{
-    const uint32_t offset = target - (at + 4);
-
-    return {uint16_t(0xF000 | ((offset >> 12) & 0x7FF)), uint16_t(0xF800 | ((offset >> 1) & 0x7FF))};
-}
-
 // A cartridge with the driver's tables, the handler's test of its mark, the code of the init that detection reads and
 // one module.
 class TestCart
@@ -412,14 +404,14 @@ private:
         {
             image_.PutHalfwords(kInit, {0xB5F8, 0x4C00, 0x2300, 0x3C18, 0x60A3, 0x0400, 0x0C00, 0x60E3});
             image_.Put16(kInitCall, literal_load(0, kInitCall));
-            image_.PutHalfwords(kInitCall + 2, ThumbCall(kInitCall + 2, kInit));
+            image_.PutBl(kInitCall + 2, kInit);
             SetInitRate(kInitRate);
             return;
         }
 
         image_.PutHalfwords(kMusicVolume, {0xB430, 0x2410, 0x2200, 0x0609, 0x0E09, 0x0053});
         image_.PutHalfwords(kInit, {0xB510, 0x1C04, literal_load(1, kInit + 4), 0x8001, 0x2104});
-        image_.PutHalfwords(kInit + 10, ThumbCall(kInit + 10, kMusicVolume));
+        image_.PutBl(kInit + 10, kMusicVolume);
         SetTimerReload(kTimerReload);
     }
 

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "agblib/agb/gba.h"
+#include "agblib/agb/noise.h"
 #include "agblib/agb/rom.h"
 #include "agblib/sequence_export/agb/psg.h"
 #include "agblib/sequence_export/agb/psg_cycles.h"
@@ -22,16 +23,12 @@ namespace
 {
 
 using agblib::agb::kFrameRate;
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
 using agblib::sequence_export::agb::AppendNoise;
 using agblib::sequence_export::agb::CenteredSquareCycle;
-using agblib::sequence_export::agb::kLoopGuard;
 using agblib::sequence_export::agb::kMiddleC;
-using agblib::sequence_export::agb::kMinLoop;
-using agblib::sequence_export::agb::LengthenLoop;
+using agblib::agb::kNoiseClock;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 using agblib::sequence_export::agb::SetCycle;
 using agblib::sequence_export::agb::SquareName;
 using agblib::sequence_export::agb::Timecents;
@@ -98,7 +95,7 @@ int SoundfontBuilder::GameSample(uint32_t address)
     s.name = AddressName("Sample", address);
     s.sample_rate = rate;
     s.original_key = 60;
-    s.data.reserve(points + kMinLoop + kLoopGuard);
+    s.data.reserve(points + sf2::kMinLoop + sf2::kLoopPadding);
     for (uint32_t i = 0; i < points; i++)
     {
         s.data.push_back(int16_t(rom_.S8(address + 16 + i) * 256));
@@ -110,8 +107,7 @@ int SoundfontBuilder::GameSample(uint32_t address)
     {
         s.loop_start = loop_start;
         s.loop_end = loop_end;
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     file_.samples.push_back(std::move(s));
@@ -175,10 +171,10 @@ int SoundfontBuilder::NoiseSample(uint8_t nr43)
     s.original_key = 60;
 
     // Each point at 65536 Hz moves the LFSR on by 8 steps of its clock with a divisor of 1.
-    AppendNoise(s, nr43, kNoisePoints, 524288 / kNoiseRate, psg_share_);
+    AppendNoise(s, nr43, kNoisePoints, kNoiseClock / kNoiseRate, psg_share_);
     s.loop_start = 0;
     s.loop_end = uint32_t(s.data.size());
-    AddLoopGuard(s);
+    sf2::UnrollLoop(s, 0, 0, 0, sf2::kLoopPadding);
 
     file_.samples.push_back(std::move(s));
     noises_[nr43] = int(file_.samples.size()) - 1;
@@ -195,7 +191,7 @@ int SoundfontBuilder::AddInstrument(const std::string& name, std::vector<sf2::Zo
 
 void SoundfontBuilder::AddPreset(const std::string& name, int bank, int program, int instrument)
 {
-    file_.presets.push_back(MakePreset(name, uint16_t(bank), uint16_t(program), instrument));
+    file_.presets.push_back(sf2::InstrumentPreset(name, uint16_t(bank), uint16_t(program), uint16_t(instrument)));
 }
 
 } // namespace agblib::sequence_export::rd2

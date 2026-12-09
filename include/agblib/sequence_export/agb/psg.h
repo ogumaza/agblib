@@ -19,6 +19,7 @@
 
 #include "ntdlib/sequence_export/steps/channel_writer.h"
 
+#include "agblib/agb/noise.h"
 #include "agblib/sequence_export/agb/sf2.h"
 
 namespace agblib::sequence_export::agb
@@ -79,6 +80,14 @@ std::vector<sf2::Zone> TunedZones(const sf2::Zone& zone, const KeyTuning& tuning
 // generator's steps. A zone tunes the sample to the generator's clock.
 constexpr uint32_t kNoiseSequenceRate = 32768;
 
+// Returns the rate in Hz of the noise generator's steps at NR43 setting `setting`: agb::kNoiseClock divided by
+// agb::NoiseDivisor(). At shifts 14 and 15 the hardware's clock stops, and the rate is the one that the shift would
+// give.
+constexpr double NoiseClock(uint8_t setting)
+{
+    return agblib::agb::kNoiseClock / double(agblib::agb::NoiseDivisor(setting));
+}
+
 // Returns the noise channel's LFSR after a step of its clock. `narrow` selects the 7-bit sequence, NR43's bit 3.
 constexpr uint32_t NextLfsr(uint32_t lfsr, bool narrow)
 {
@@ -87,6 +96,26 @@ constexpr uint32_t NextLfsr(uint32_t lfsr, bool narrow)
     if (narrow)
     {
         lfsr = (lfsr & ~0x40u) | (bit << 6);
+    }
+
+    return lfsr;
+}
+
+// Returns the noise channel's LFSR `lfsr` after `step` / agb::NoiseDivisor(nr43) steps of its clock, with the remainder
+// of earlier calls in `clock`, which the call updates. `step` is the clock's steps at a divisor of 1 in the call's
+// time, such as a point. The clock moves only while it runs (agb::NoiseClockRuns()).
+constexpr uint32_t AdvanceNoise(uint32_t lfsr, uint32_t& clock, uint32_t step, uint8_t nr43)
+{
+    if (!agblib::agb::NoiseClockRuns(nr43))
+    {
+        return lfsr;
+    }
+
+    clock += step;
+    const uint32_t divisor = agblib::agb::NoiseDivisor(nr43);
+    for (; clock >= divisor; clock -= divisor)
+    {
+        lfsr = NextLfsr(lfsr, (nr43 & 8) != 0);
     }
 
     return lfsr;

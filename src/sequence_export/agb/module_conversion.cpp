@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,7 +22,6 @@
 namespace agblib::sequence_export::agb
 {
 
-using agblib::agb::PassComparison;
 using agblib::agb::WriteFile;
 
 namespace
@@ -43,8 +43,7 @@ bool Sounds(const ModuleRun& run, size_t first, size_t last)
 
 } // namespace
 
-ModuleRecorder::ModuleRecorder(ModuleRun& run, int loops, LoopStart start_pass)
-    : run_(run), loops_(loops), start_pass_(start_pass)
+ModuleRecorder::ModuleRecorder(ModuleRun& run, int loops, LoopStart start_pass) : run_(run), search_(loops, start_pass)
 {
 }
 
@@ -75,16 +74,9 @@ void ModuleRecorder::Visit(const Place& place)
         return;
     }
 
-    // The first row that comes back to an earlier row's place starts the loop's second pass.
-    const auto [it, added] = places_.emplace(place, run_.rows.size());
-    if (!added)
+    if (const std::optional<size_t> end = search_.Visit(place, run_.rows.size(), run_.plan))
     {
-        const size_t length = run_.rows.size() - it->second;
-        const size_t skip = start_pass_ == LoopStart::kSecondPass ? length : 0;
-        run_.plan.loops = true;
-        run_.plan.loop_start = it->second + skip;
-        run_.plan.loop_end = run_.rows.size() + skip;
-        end_ = run_.plan.loop_start + size_t(std::max(loops_, 1)) * length;
+        end_ = *end;
     }
 }
 
@@ -195,18 +187,17 @@ bool PassesAlike(const ModuleRun& run, const std::vector<std::vector<ModuleNote>
 {
     const ModuleTiming timing = MakeModuleTiming(run);
     const ModulePlan& plan = run.plan;
-    PassComparison passes(timing.rows[plan.loop_start], timing.rows[plan.loop_end] - timing.rows[plan.loop_start]);
-    for (size_t c = 0; c < notes.size(); c++)
+    const auto time_of = [&](size_t step)
     {
-        for (const ModuleNote& n : notes[c])
-        {
-            const ModuleSound& s = n.sounds.front();
-            const double row_samples = run.rows[run.steps[n.on].row].samples;
-            passes.Add(timing.steps[n.on], int(c), n.key, {double(n.program), s.bend, s.left, s.right, row_samples});
-        }
-    }
-
-    return passes.Alike();
+        return timing.steps[step];
+    };
+    const auto length_of = [&](size_t step)
+    {
+        return run.rows[run.steps[step].row].samples;
+    };
+    const uint32_t start = timing.rows[plan.loop_start];
+    return ntdlib::sequence_export::steps::PassesAlike(start, timing.rows[plan.loop_end] - start, notes, time_of,
+                                                       length_of);
 }
 
 void ReportModuleTimes(const ModuleRun& run, const ModuleTiming& timing, SongReport& report)
@@ -227,60 +218,15 @@ void ReportModuleTimes(const ModuleRun& run, const ModuleTiming& timing, SongRep
 std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string& about, const ModuleRun& run,
                                      const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes)
 {
-    const ModulePlan& plan = run.plan;
-    const uint32_t end = timing.rows[plan.end];
-    MidiFile midi(uint16_t(timing.meter.quarter_ticks));
-    WriteModuleConductor(midi.AddTrack(), title, about, timing, timing.rows, plan);
-
-    // The loop's start, from which each channel writes its settings again, unless the loop starts with the song.
-    const uint32_t loop_start = plan.loops ? timing.rows[plan.loop_start] : 0;
+    // Each channel has a MIDI channel of its own.
+    std::vector<int> channels(notes.size());
     for (size_t c = 0; c < notes.size(); c++)
     {
-        const std::vector<ModuleNote>& list = notes[c];
-        if (list.empty())
-        {
-            continue;
-        }
-
-        MidiTrack& mt = midi.AddTrack();
-        mt.Name("Channel " + std::to_string(c + 1));
-        mt.SetEnd(end);
-
-        // The pitch bend range covers the channel's largest bend.
-        double widest = 0;
-        for (const ModuleNote& n : list)
-        {
-            for (const ModuleSound& s : n.sounds)
-            {
-                widest = std::max(widest, std::fabs(s.bend));
-            }
-        }
-        const int range = BendRangeFor(widest, kSmallBend);
-
-        ChannelWriter writer(mt, MelodicChannel(int(c)), list[0].program, NumberedPreset(list[0].program), range,
-                             loop_start);
-        for (const ModuleNote& n : list)
-        {
-            const uint32_t on = timing.steps[n.on];
-            const uint32_t off = timing.steps[n.off];
-            if (on >= off)
-            {
-                continue;
-            }
-
-            // Each row's and tick's levels and bend.
-            writer.SetProgram(on, n.program, NumberedPreset(n.program));
-            for (const ModuleSound& s : n.sounds)
-            {
-                const uint32_t at = timing.steps[s.step];
-                writer.SetLevels(at, s.left, s.right);
-                writer.SetBend(at, s.bend);
-            }
-            writer.Note(on, off, n.key);
-        }
+        channels[c] = MelodicChannel(int(c));
     }
 
-    return midi.Encode();
+    return ntdlib::sequence_export::steps::ModuleMidiBytes(title, about, run.plan, timing, timing.rows, timing.steps,
+                                                           notes, channels, {}, nullptr);
 }
 
 bool WriteModuleFiles(const std::string& stem, std::vector<uint8_t> midi, const Sf2File* soundfont, SongReport& report,

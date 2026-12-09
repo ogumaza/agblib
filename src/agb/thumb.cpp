@@ -738,15 +738,20 @@ uint32_t ThumbLiteral(const Rom& rom, uint32_t at)
     return rom.U32(ThumbLiteralAddress(rom, at));
 }
 
+bool IsThumbBl(const Rom& rom, uint32_t at)
+{
+    return (rom.U16(at) & 0xF800) == 0xF000 && (rom.U16(at + 2) & 0xF800) == 0xF800;
+}
+
 uint32_t BlTarget(const Rom& rom, uint32_t at)
 {
-    const uint16_t high = rom.U16(at);
-    const uint16_t low = rom.U16(at + 2);
-    if ((high & 0xF800) != 0xF000 || (low & 0xF800) != 0xF800)
+    if (!IsThumbBl(rom, at))
     {
         return 0;
     }
 
+    const uint16_t high = rom.U16(at);
+    const uint16_t low = rom.U16(at + 2);
     return at + 4 + uint32_t(SignExtend(high, 11) << 12) + (low & 0x7FFu) * 2;
 }
 

@@ -206,28 +206,4 @@ inline std::vector<std::array<int, 3>> ReadZoneKeys(const std::string& path)
     return zones;
 }
 
-// Returns the start of a command reader in Thumb code: ldrb r5,[r3] / cmp r5,#0xFC / ble / cmp r5,#0xFF / bne, then
-// `third` (a cmp) / bne / cmp r5,#0xEF / bgt, then `fifth` (a cmp) / bne.
-inline std::vector<uint16_t> CommandReader(uint16_t third, uint16_t fifth)
-{
-    return {0x781D, 0x2DFC, 0xDD1E, 0x2DFF, 0xD107, third, 0xD100, 0x2DEF, 0xDC00, fifth, 0xD110};
-}
-
-// Writes Thumb code `code` at `at`, a multiple of 4, and after it the literals that its ldr instructions load: for each
-// (index, value) of `literals`, the instruction at that index loads the value.
-inline void CodeWithLiterals(Image& m, uint32_t at, std::vector<uint16_t> code,
-                             const std::vector<std::pair<int, uint32_t>>& literals)
-{
-    uint32_t literal = (at + 2 * uint32_t(code.size()) + 3) & ~3u;
-    for (const auto& [index, value] : literals)
-    {
-        const uint32_t pc = (at + 2 * uint32_t(index) + 4) & ~3u;
-        code[size_t(index)] = uint16_t((code[size_t(index)] & 0xFF00) | ((literal - pc) / 4));
-        m.Put32(literal, value);
-        literal += 4;
-    }
-
-    m.PutHalfwords(at, code);
-}
-
 } // namespace agblib::sequence_export::konami

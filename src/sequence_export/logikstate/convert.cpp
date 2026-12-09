@@ -34,6 +34,8 @@ using agblib::logikstate::Mod30Player;
 using agblib::logikstate::Mod30Settings;
 using agblib::logikstate::Player;
 using agblib::logikstate::Song;
+using agblib::sequence_export::agb::AddModuleStep;
+using agblib::sequence_export::agb::kModuleFullLevel;
 using agblib::sequence_export::agb::kModuleMaxSeconds;
 using agblib::sequence_export::agb::LoopPassesBend;
 using agblib::sequence_export::agb::LoopPassSamples;
@@ -41,16 +43,15 @@ using agblib::sequence_export::agb::MissingSongReport;
 using agblib::sequence_export::agb::ModuleRecorder;
 using agblib::sequence_export::agb::ModuleRow;
 using agblib::sequence_export::agb::ModuleSimulation;
+using agblib::sequence_export::agb::ModuleVoice;
 using agblib::sequence_export::agb::RunModuleConversion;
-using agblib::sequence_export::agb::Sounding;
 using agblib::sequence_export::agb::TrimVoices;
 
 namespace
 {
 
-// The level of a channel at which a SoundFont sample plays at full scale: two FIFOs play each channel's points times
-// its volume over 256. One FIFO plays them at half that level.
-constexpr double kFullLevel = 128;
+// The FIFOs that play a channel at kModuleFullLevel: two FIFOs play each channel's points times its volume over 256.
+// One FIFO plays them at half that level.
 constexpr int kFullFifos = 2;
 
 // The share of that level that a game plays once it has switched the sound off: both FIFOs at half volume.
@@ -60,17 +61,9 @@ constexpr double kHalfVolume = 0.5;
 //
 // A note plays from the row that starts it, or from the row or tick at which its volume rises from 0. The mixer of the
 // build with short records leaves a channel at volume 0 alone, and the sample waits at its point. In the build with
-// long records, the sample moves on in silence. A note then lasts through its rows at volume 0, at level 0.
-struct Voice
-{
-    bool playing = false;
-    uint32_t starts = 0; // the channel's count of notes and changes of sample
-    PlayedSample sample; // with the point that the channel plays as its offset
-    int number = 0;      // the sample's number in the module, from 1
-    double rate = 0;     // Hz
-    double left = 0;     // where kFullLevel is full scale
-    double right = 0;
-};
+// long records, the sample moves on in silence. A note then lasts through its rows at volume 0, at level 0. The
+// sample's number in the module counts from 1.
+using Voice = ModuleVoice<PlayedSample>;
 
 using Simulation = ModuleSimulation<Voice>;
 
@@ -183,7 +176,7 @@ Voice VoiceOf(const Rom& rom, const P& player, int number, double scale)
 
     v.number = ch.sample + 1;
     v.rate = double(ch.step) * player.Header().rate / 4096.0;
-    v.left = v.right = std::min(player.MixVolume(ch, number) * scale, kFullLevel);
+    v.left = v.right = std::min(player.MixVolume(ch, number) * scale, kModuleFullLevel);
 
     // At each turn of a loop, the mixer masks the place with kEndPlaceMask. The mask is 0, and the place's fraction is
     // lost. A turn of L points at the step s then takes ceil(L × 4096 / s) samples, not L × 4096 / s, and a short loop
@@ -256,7 +249,7 @@ Voice VoiceOf(const Rom&, const Mod30Player& player, int number, double scale)
 
     v.number = ch.sample + 1;
     v.rate = double(ch.step) * player.Rate() / 4096.0;
-    v.left = v.right = std::min(player.MixVolume(ch) * scale, kFullLevel);
+    v.left = v.right = std::min(player.MixVolume(ch) * scale, kModuleFullLevel);
 
     return v;
 }
@@ -320,14 +313,7 @@ Simulation Simulate(const Rom& rom, const Play& play, int loops, LoopStart start
             }
         }
 
-        bool sounds = false;
-        for (uint32_t c = 0; c < sim.channels; c++)
-        {
-            sim.voices.push_back(VoiceOf(rom, player, int(c), scale));
-            sounds = sounds || Sounding(sim.voices.back());
-        }
-
-        recorder.AddStep(player.Elapsed(), sounds);
+        AddModuleStep(sim, recorder, player.Elapsed(), [&](uint32_t c) { return VoiceOf(rom, player, int(c), scale); });
     };
     player.OnStep(record);
 

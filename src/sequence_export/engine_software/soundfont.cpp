@@ -39,7 +39,7 @@ Sf2File InstrumentSet::Build(const Rom& rom) const
                              played.loop_start);
     };
 
-    return instruments_.Build(make_sample);
+    return instruments_.Build<Sf2File>(make_sample);
 }
 
 } // namespace agblib::sequence_export::engine_software

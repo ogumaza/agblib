@@ -155,6 +155,22 @@ void CheckAgainstMidi(const Rom& rom, const konami::DriverInfo& info, const Perf
     Check(in_performance == in_file, "the performance holds the MIDI file's notes");
 }
 
+// A song of `revision` whose tracks run `tracks` (Cart): the ROM, the driver and the performance with `settings`.
+struct Performed
+{
+    Rom rom;
+    konami::DriverInfo info;
+    Performance perf;
+};
+
+Performed PerformTracks(Revision revision, const std::map<int, std::vector<uint8_t>>& tracks,
+                        const agblib::sequence_export::agb::ConvertSettings& settings = {})
+{
+    Performed performed{Cart(revision, tracks).ToRom(), InfoOf(revision), {}};
+    performed.perf = driver_export::PerformSong(performed.rom, performed.info, 0, settings);
+    return performed;
+}
+
 void TestOneTrack()
 {
     const std::map<int, std::vector<uint8_t>> tracks = {
@@ -168,11 +184,8 @@ void TestOneTrack()
         // 20.
         {4, {0x00, 0xA8, 0x10, 0x05, 0x0A, 0xC7, 0x05, 0xF0, 0x20, 0x03, 0xE0, 0x02, 0xFE}},
     };
-    const CartImage cart = Cart(Revision::kUltimateMasters, tracks);
-    const Rom rom = cart.ToRom();
-    const konami::DriverInfo info = InfoOf(Revision::kUltimateMasters);
     const agblib::sequence_export::agb::ConvertSettings settings;
-    const Performance perf = driver_export::PerformSong(rom, info, 0, settings);
+    const auto [rom, info, perf] = PerformTracks(Revision::kUltimateMasters, tracks, settings);
 
     Check(perf.base == kBase, "offsets count from the song's base");
     Check(!perf.loop, "the song doesn't loop");
@@ -220,13 +233,9 @@ void TestCalls()
     const std::map<int, std::vector<uint8_t>> tracks = {
         {0, {0x00, 0xD3, 0x18, 0x04, 0x90, 0x0A, 0x00, 0x02, 0x03, 0xFE, 0x01, 0xE0, 0x02, 0xD3, 0x18}},
     };
-    const CartImage cart = Cart(Revision::kWct2004, tracks);
-    const Rom rom = cart.ToRom();
-    const konami::DriverInfo info = InfoOf(Revision::kWct2004);
-
     agblib::sequence_export::agb::ConvertSettings settings;
     settings.loops = 2;
-    const Performance perf = driver_export::PerformSong(rom, info, 0, settings);
+    const auto [rom, info, perf] = PerformTracks(Revision::kWct2004, tracks, settings);
     if (Check(perf.loop.has_value(), "the song loops"))
     {
         Check(perf.loop->start == 0 && perf.loop->end == 10, "the loop's frames");
@@ -263,10 +272,7 @@ void TestOtherCauses()
         const std::map<int, std::vector<uint8_t>> tracks = {
             {0, {0x00, 0xD3, 0x18, 0x04, 0xC5, 0x04, 0xE0, 0x00, 0xFE}},
         };
-        const CartImage cart = Cart(Revision::kUltimateMasters, tracks);
-        const Rom rom = cart.ToRom();
-        const konami::DriverInfo info = InfoOf(Revision::kUltimateMasters);
-        const Performance perf = driver_export::PerformSong(rom, info, 0, {});
+        const auto [rom, info, perf] = PerformTracks(Revision::kUltimateMasters, tracks);
         const std::vector<Note> notes = NotesOf(perf.tracks[0]);
         if (Check(notes.size() == 2, "a volume starts a second note"))
         {
@@ -287,10 +293,7 @@ void TestOtherCauses()
         const std::map<int, std::vector<uint8_t>> tracks = {
             {0, {0x00, 0xF0, 0x8F, 0x00, 0xD3, 0x18, 0x08, 0xE0, 0x00, 0xFD}},
         };
-        const CartImage cart = Cart(Revision::kWct2004, tracks);
-        const Rom rom = cart.ToRom();
-        const konami::DriverInfo info = InfoOf(Revision::kWct2004);
-        const Performance perf = driver_export::PerformSong(rom, info, 0, {});
+        const auto [rom, info, perf] = PerformTracks(Revision::kWct2004, tracks);
         const std::vector<Note> notes = NotesOf(perf.tracks[1]);
         if (Check(!notes.empty(), "the pan plays a note on the next channel"))
         {
@@ -305,16 +308,70 @@ void TestOtherCauses()
         CheckAgainstMidi(rom, info, perf, {});
     }
 
+    // The older revisions: square 1's note at frame 4, and square 2's volume in the same frame. Square 1: a delay of
+    // 4, a pan of left 8 and right F where `panned` says so and a delay of 0, a note (volume 3, note 24) at frame 4, a
+    // delay of 4, a rest, a delay of 0, the track's end. Then square 2: a delay of 0, a note (volume 8, note 32) at
+    // frame 0, a delay of 4, a volume of 6 at frame 4, a delay of 4, a rest, a delay of 0, the track's end. Panned,
+    // square 1 plays its left side on square 2's channel in place of square 2's output, and the note at frame 4 leads
+    // to square 1's note. At the centre, square 2's channel plays square 2's output: its volume restarts square 2's
+    // note.
+    for (const bool panned : {true, false})
+    {
+        std::vector<uint8_t> square1 = {0x04, 0xD3, 0x18, 0x04, 0xE0, 0x00, 0xFD};
+        if (panned)
+        {
+            square1.insert(square1.begin() + 1, {0xF0, 0x8F, 0x00});
+        }
+        const std::map<int, std::vector<uint8_t>> tracks = {
+            {0, square1},
+            {1, {0x00, 0xD8, 0x20, 0x04, 0xC6, 0x04, 0xE0, 0x00, 0xFD}},
+        };
+        const auto [rom, info, perf] = PerformTracks(Revision::kWct2004, tracks);
+        const std::vector<Note> notes = NotesOf(perf.tracks[1]);
+        if (Check(notes.size() == 2 && notes[1].on == 4, "square 2's channel starts a note at frame 4"))
+        {
+            const uint32_t offset = panned ? 4 : uint32_t(square1.size()) + 4;
+            const driver_export::NoteStart start =
+                panned ? driver_export::NoteStart{0, NoteCause::kNote} : driver_export::NoteStart{1, NoteCause::kOther};
+            Check(notes[1].key == (panned ? 60 : 68) && perf.note_commands[notes[1].id - 1].offset == offset &&
+                      perf.note_starts[notes[1].id - 1] == start,
+                  panned ? "a panned track's note leads to its command"
+                         : "a volume in the frame of a note of the "
+                           "track before leads to the volume");
+        }
+
+        CheckAgainstMidi(rom, info, perf, {});
+    }
+
+    // A volume command in a call, and a second call in the same frame. The note at frame 4 leads to the volume: a
+    // delay of 0, a note at frame 0, a delay of 4, a call of 1 command from offset 15 at frame 4, and there a delay of
+    // 0 and a volume of 5 at frame 4. Back at offset 8, a delay of 0, a call of 1 command from offset 17 at frame 4,
+    // and there a delay of 4 and a rest at frame 8. Back at offset 13, a delay of 4 and the track's end.
+    {
+        const std::map<int, std::vector<uint8_t>> tracks = {
+            {0,
+             {0x00, 0xD3, 0x18, 0x04, 0x90, 0x0F, 0x00, 0x01, 0x00, 0x90, 0x11, 0x00, 0x01, 0x04, 0xFE, 0x00, 0xC5,
+              0x04, 0xE0}},
+        };
+        const auto [rom, info, perf] = PerformTracks(Revision::kWct2004, tracks);
+        const std::vector<Note> notes = NotesOf(perf.tracks[0]);
+        if (Check(notes.size() >= 2 && notes[1].on == 4, "the volume starts a note at frame 4"))
+        {
+            Check(perf.note_commands[notes[1].id - 1].offset == 16 &&
+                      perf.note_starts[notes[1].id - 1] == driver_export::NoteStart{0, NoteCause::kOther},
+                  "a volume followed by a call in its frame leads to the volume");
+        }
+
+        CheckAgainstMidi(rom, info, perf, {});
+    }
+
     // An attack's steps restart a PSG channel in frames without a command. Those notes lead to the note command: a
     // delay of 0, an attack of 1, a delay of 0, a note at frame 0, a delay of 8, a rest, a delay of 0, the track's end.
     {
         const std::map<int, std::vector<uint8_t>> tracks = {
             {0, {0x00, 0xF4, 0x01, 0x00, 0xD8, 0x0F, 0x18, 0x08, 0xE0, 0x00, 0xFD}},
         };
-        const CartImage cart = Cart(Revision::kWct2004, tracks);
-        const Rom rom = cart.ToRom();
-        const konami::DriverInfo info = InfoOf(Revision::kWct2004);
-        const Performance perf = driver_export::PerformSong(rom, info, 0, {});
+        const auto [rom, info, perf] = PerformTracks(Revision::kWct2004, tracks);
         const std::vector<Note> notes = NotesOf(perf.tracks[0]);
         bool earlier = false;
         for (const Note& note : notes)

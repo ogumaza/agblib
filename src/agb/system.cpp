@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "xsflib/bytes.h"
+
 namespace agblib::agb
 {
 namespace
@@ -246,7 +248,7 @@ uint8_t* System::Page(uint32_t page)
 
 uint32_t System::Read(uint32_t address, int size)
 {
-    if (address >= kIoBase && address - kIoBase < kIoSize)
+    if (xsflib::Holds(kIoSize, kIoBase, address, 1))
     {
         return ReadIo(address - kIoBase, size);
     }
@@ -263,7 +265,7 @@ uint32_t System::Read(uint32_t address, int size)
 
 void System::Write(uint32_t address, int size, uint32_t value)
 {
-    if (address >= kIoBase && address - kIoBase < kIoSize)
+    if (xsflib::Holds(kIoSize, kIoBase, address, 1))
     {
         WriteIo(address - kIoBase, size, value);
         return;

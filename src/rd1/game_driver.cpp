@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "agblib/agb/sound_registers.h"
+#include "agblib/agb/system.h"
 #include "agblib/agb/thumb.h"
 #include "table_bytes.h"
 
@@ -63,11 +64,6 @@ constexpr uint32_t kMaxHandler = 0x200;
 // The registers of DMA 1's source, whose store in the handler comes before the loads of the rings' addresses.
 constexpr uint32_t kRegDma1Source = 0x040000BC;
 
-bool InIwram(uint32_t address)
-{
-    return address >= agb::kIwramBase && address < agb::kIwramBase + agb::kIwramSize;
-}
-
 // The literal that the load at `at` reads, or 0 when there's no load there or the literal is outside IWRAM.
 uint32_t IwramLiteral(const agb::Rom& rom, uint32_t at)
 {
@@ -77,7 +73,7 @@ uint32_t IwramLiteral(const agb::Rom& rom, uint32_t at)
     }
 
     const uint32_t value = agb::ThumbLiteral(rom, at);
-    return InIwram(value) ? value : 0;
+    return agb::InIwram(value, 1) ? value : 0;
 }
 
 // The first literal that a load from `from` on reads, within `length` bytes, or 0.

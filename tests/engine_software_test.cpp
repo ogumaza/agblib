@@ -201,6 +201,26 @@ void TestGameSteps()
 }
 
 // The clip table: 256 entries a music channel, 512 at least.
+void TestSongValues()
+{
+    // The song's values: the clip table's centre, the song's number and the frames of the ramp. The set-up has none.
+    const Rom rom = MakeRom();
+    const DriverInfo info = cart::TestInfo(rom, SupportedBuild());
+
+    const std::vector<GameStep> set_up = SetUpSteps(info);
+    const std::vector<GameStep> song = StartSteps(info, 0);
+    const std::vector<GameStep> jingle = StartSteps(info, 1);
+
+    SEQLIB_CHECK(std::ranges::all_of(set_up, [](const GameStep& step) { return step.song_values == 0; }));
+    SEQLIB_CHECK_EQ(song[0].song_values, 0b1);
+    SEQLIB_CHECK_EQ(song[1].song_values, 0);
+    SEQLIB_CHECK_EQ(song[2].song_values, 0b110);
+    SEQLIB_CHECK_EQ(jingle[0].song_values, 0b1);
+    SEQLIB_CHECK_EQ(jingle[1].song_values, 0);
+    SEQLIB_CHECK_EQ(jingle[2].song_values, 0);
+    SEQLIB_CHECK_EQ(jingle[3].song_values, 0b10);
+}
+
 void TestClipTableSize()
 {
     SEQLIB_CHECK_EQ(ClipTableSize(0), 512u);
@@ -379,6 +399,7 @@ int RunTests()
     TestBankAddress();
     TestTiming();
     TestGameSteps();
+    TestSongValues();
     TestClipTableSize();
     TestRamp();
     TestStepInStart();

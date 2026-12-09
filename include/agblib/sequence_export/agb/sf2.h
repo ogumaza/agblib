@@ -10,6 +10,7 @@
 
 #include "ntdlib/sequence_export/steps/soundfont_parts.h"
 #include "seqlib/sf2/presets.h"
+#include "seqlib/sf2/samples.h"
 #include "seqlib/sf2/soundfont.h"
 
 #include "agblib/agb/rom.h"
@@ -98,20 +99,16 @@ struct NamedZones
 };
 
 // The loops of samples (ntdlib's steps).
-using ntdlib::sequence_export::steps::kLoopGuard;
-using ntdlib::sequence_export::steps::kMinLoop;
 using ntdlib::sequence_export::steps::Looped;
 
 // Stores one waveform cycle as three copies looping over the middle one. Players then get lead-in and lead-out points
 // around the loop.
 void SetCycle(sf2::Sample& out, const std::vector<int16_t>& cycle);
 
-using ntdlib::sequence_export::steps::AddLoopGuard;
-using ntdlib::sequence_export::steps::LengthenLoop;
-
 // Returns a sample named `name` of the `count` signed 8-bit points at `points` in `rom`. The sample plays at `rate`
-// hertz on key `root`. With `loops`, its loop runs from point `loop_start` to the last point, lengthened by
-// LengthenLoop() and guarded by AddLoopGuard(). A sample without points gets one point of silence.
+// hertz on key `root`. With `loops`, its loop runs from point `loop_start` to the last point, unrolled by seqlib's
+// sf2::UnrollLoop() to sf2::kMinLoop points or more, with sf2::kLoopPadding points after it. A sample without points
+// gets one point of silence.
 sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t count, const char* name, uint32_t rate,
                           int root, bool loops, uint32_t loop_start);
 
@@ -120,7 +117,6 @@ std::string AddressName(const char* kind, uint32_t address);
 
 // The presets and instruments that every GBA conversion builds (ntdlib's steps).
 using ntdlib::sequence_export::steps::MakeInstrument;
-using ntdlib::sequence_export::steps::MakePreset;
 using ntdlib::sequence_export::steps::PresetInstrument;
 
 // A SoundFont as the GBA conversions write it. Its INFO list contains the name, the program and then the comment. A

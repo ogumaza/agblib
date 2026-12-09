@@ -624,7 +624,8 @@ ConvertedSong ConvertedNotes(const Rom& rom, const DriverInfo& info, int song, c
         converted.loop_end = uint32_t(sim.loop_end);
     }
 
-    const std::array<std::vector<Event>, kTracks> events = RenderTracks(rom, info, sim, converted.warnings);
+    std::vector<std::array<uint8_t, kPsgTracks>> channels;
+    const std::array<std::vector<Event>, kTracks> events = RenderTracks(rom, info, sim, converted.warnings, &channels);
     const Usage usage = CollectUsage(events, settings.track_mask);
     if (std::count(usage.used.begin(), usage.used.end(), true) == 0)
     {
@@ -680,6 +681,7 @@ ConvertedSong ConvertedNotes(const Rom& rom, const DriverInfo& info, int song, c
                 const NoteSound sound = Resolve(programs, sf, t, e);
                 ConvertedNote note;
                 note.track = t;
+                note.played = IsPsgTrack(t) && e.frame < channels.size() ? channels[e.frame][size_t(t)] : t;
                 note.on_frame = e.frame;
                 note.on_tick = tick_of(e.frame);
                 note.key = sound.key;

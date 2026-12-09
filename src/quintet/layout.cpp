@@ -218,7 +218,7 @@ Placed PlacePieces(const Traits& traits, std::span<const ntdlib::commands::Seque
         {
             if (out.size() > room->second->end)
             {
-                throw std::invalid_argument("a list of songs outgrows its room");
+                throw agb::NoRoom(agb::RoomKind::kSongList, "a list of songs outgrows its room");
             }
 
             out.resize(room->second->end, room->second->fill);

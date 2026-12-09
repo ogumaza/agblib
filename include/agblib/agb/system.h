@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "ntdlib/arm/cpu.h"
+#include "xsflib/bytes.h"
 
 #include "agblib/agb/rom.h"
 #include "agblib/agb/sound_registers.h"
@@ -43,6 +44,24 @@ constexpr uint32_t kIoSize = 0x400;
 constexpr uint32_t kVramBase = 0x06000000;
 constexpr uint32_t kVramSize = 0x18000;
 constexpr uint32_t kMaxRomSize = 0x2000000;
+
+// Whether all `size` bytes at `address` are in EWRAM.
+constexpr bool InEwram(uint32_t address, uint32_t size)
+{
+    return xsflib::Holds(kEwramSize, kEwramBase, address, size);
+}
+
+// Whether all `size` bytes at `address` are in IWRAM.
+constexpr bool InIwram(uint32_t address, uint32_t size)
+{
+    return xsflib::Holds(kIwramSize, kIwramBase, address, size);
+}
+
+// Whether all `size` bytes at `address` are in EWRAM, or all in IWRAM.
+constexpr bool InWorkRam(uint32_t address, uint32_t size)
+{
+    return InEwram(address, size) || InIwram(address, size);
+}
 
 // The I/O registers that the sound drivers use. DISPSTAT gives the line of the vertical count's interrupt.
 constexpr uint32_t kRegDispStat = 0x04000004;

@@ -32,21 +32,20 @@ using agblib::frontline_mod::kSamplePoints;
 using agblib::frontline_mod::Module;
 using agblib::frontline_mod::Player;
 using agblib::frontline_mod::Song;
+using agblib::sequence_export::agb::AddModuleStep;
 using agblib::sequence_export::agb::FinishModuleSimulation;
+using agblib::sequence_export::agb::kModuleFullLevel;
 using agblib::sequence_export::agb::kModuleMaxSeconds;
 using agblib::sequence_export::agb::LoopPassesBend;
 using agblib::sequence_export::agb::LoopPassSamples;
 using agblib::sequence_export::agb::MissingSongWarning;
 using agblib::sequence_export::agb::ModuleRecorder;
 using agblib::sequence_export::agb::ModuleSimulation;
+using agblib::sequence_export::agb::ModuleVoice;
 using agblib::sequence_export::agb::RunModuleSong;
-using agblib::sequence_export::agb::Sounding;
 
 namespace
 {
-
-// The MIDI writer's levels have full scale at 128.
-constexpr double kFullLevel = 128;
 
 // The fraction bits of a step.
 constexpr double kStepUnit = 65536;
@@ -57,17 +56,8 @@ constexpr double kClipBytes = 256;
 // A channel's gain scales a point by the gain over 64.
 constexpr double kGainUnit = 64;
 
-// A channel after a frame's tick or row.
-struct VoiceState
-{
-    bool playing = false;
-    uint32_t starts = 0; // the channel's count of the starts of its sample
-    PlayedSample sample; // with the point that the channel plays next as its offset
-    int number = 0;      // the instrument's number in its module
-    double rate = 0;     // Hz
-    double left = 0;     // where kFullLevel is full scale
-    double right = 0;
-};
+// A channel after a frame's tick or row. Its number is the instrument's in its module.
+using VoiceState = ModuleVoice<PlayedSample>;
 
 using Simulation = ModuleSimulation<VoiceState>;
 
@@ -141,7 +131,7 @@ VoiceState VoiceOf(const Rom& rom, const DriverInfo& info, const Module& module,
         }
     }
 
-    s.left = std::min(gain * kFullLevel / full_gain, kFullLevel);
+    s.left = std::min(gain * kModuleFullLevel / full_gain, kModuleFullLevel);
     s.right = s.left;
 
     return s;
@@ -169,6 +159,10 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
     const uint32_t samples = info.mixer_settings.samples;
 
     ModuleRecorder recorder(sim, loops, start_pass);
+    const auto voice_of = [&](uint32_t c)
+    {
+        return VoiceOf(rom, info, module, player.ChannelAt(c), root_rate);
+    };
     const uint64_t most = kModuleMaxSeconds * uint64_t(sim.rate);
     uint64_t time = 0;
     while (player.Playing() && recorder.Wants() && time < most)
@@ -188,13 +182,7 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
             }
             if (!sim.rows.empty())
             {
-                bool sounds = false;
-                for (uint32_t c = 0; c < sim.channels; c++)
-                {
-                    sim.voices.push_back(VoiceOf(rom, info, module, player.ChannelAt(c), root_rate));
-                    sounds = sounds || Sounding(sim.voices.back());
-                }
-                recorder.AddStep(time, sounds);
+                AddModuleStep(sim, recorder, time, voice_of);
             }
         }
 

@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "agblib/agb/fifo_game_driver.h"
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 #include "agblib/webfoot/driver.h"
@@ -61,7 +63,16 @@ uint32_t FindMasterHandler(const Rom& rom, const GameRoutines& routines);
 // 0x04000200 in r3, and with the register that the handler returns through set to the call's return.
 void CallHandler(agb::System& gba, const GameRoutines& routines);
 
-class GameDriver
+// Returns the game's set-up of the driver: the call of the init.
+std::vector<agb::GameStep> SetUpSteps(const GameRoutines& routines);
+
+// Returns the game's start of the song whose header is at `header`, at the music volume `volume` (0 to
+// kFullMusicVolume): the call of the setter of the music volume, then the call of the play routine. The routines of the
+// 2002 build take the volume and the header. Those of the later build take the music player first. The header is the
+// song's value (GameStep::song_values).
+std::vector<agb::GameStep> StartSteps(const GameRoutines& routines, int volume, uint32_t header);
+
+class GameDriver : public agb::FifoGameDriver
 {
 public:
     // The bytes of a ring of each side, and the ring's place that the DMA of the right side restarts at.
@@ -71,26 +82,17 @@ public:
     // Loads the cartridge, copies the program's image of IWRAM and runs the driver's init. Throws std::runtime_error
     // when a routine fails.
     GameDriver(const Rom& rom, const GameRoutines& routines);
-    GameDriver(const GameDriver&) = delete;
-    GameDriver& operator=(const GameDriver&) = delete;
 
-    // Calls the game's setter of the music volume, 0 to kFullMusicVolume.
-    void SetMusicVolume(int volume);
+    // Starts the song whose header is at `header` at the music volume `volume`, 0 to kFullMusicVolume (StartSteps()).
+    void Start(int volume, uint32_t header);
 
-    // Starts the song whose header is at `header`.
-    void Play(uint32_t header);
-
-    // Runs the driver's interrupt handler once (CallHandler()). Returns true when the handler mixed.
+    // Runs the driver's interrupt handler once (CallHandler()). Returns true when the handler mixed. The bytes of the
+    // mix are in the order that the FIFOs play them: each sample's left byte, then its right byte.
     bool Interrupt();
-
-    // The bytes of the last mix in the order that the FIFOs play them: each sample's left byte, then its right byte.
-    const std::vector<int8_t>& Output() const;
 
     // The timer 0 reload and the interrupts that the init enabled.
     uint16_t TimerReload();
     uint16_t InterruptsEnabled();
-
-    agb::System& Gba();
 
 private:
     // The ring's place of the FIFOs and of the mixer.
@@ -98,10 +100,8 @@ private:
     uint32_t MixPlace();
 
     GameRoutines routines_;
-    agb::System system_;
     uint32_t left_ring_ = 0;
     uint32_t right_ring_ = 0;
-    std::vector<int8_t> output_;
 };
 
 } // namespace agblib::webfoot

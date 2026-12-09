@@ -770,19 +770,12 @@ void Apu::AdvanceEnhanced(size_t unit, uint32_t cycles)
     }
 
     const uint8_t nr43 = psg.registers[kNr43];
-    if (psg.noise.on && (nr43 >> 4) < kNoiseShifts)
+    if (psg.noise.on && NoiseClockRuns(nr43))
     {
-        const uint16_t taps = (nr43 & 8) ? 0x60 : 0x6000;
         CountEach(psg.noise.countdown, NoisePeriod(nr43), cycles,
                   [&](uint32_t at)
                   {
-                      psg.noise.carry = (psg.noise.lfsr & 1) != 0;
-                      psg.noise.lfsr = uint16_t(psg.noise.lfsr >> 1);
-                      if (psg.noise.carry)
-                      {
-                          psg.noise.lfsr ^= taps;
-                      }
-
+                      psg.noise.lfsr = StepNoise(psg.noise.lfsr, nr43, psg.noise.carry);
                       ChangeLevel(unit, 3, cycle_ + at);
                   });
     }

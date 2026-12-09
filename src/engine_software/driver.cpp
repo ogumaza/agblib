@@ -385,13 +385,14 @@ std::vector<GameStep> StartSteps(const DriverInfo& info, int song)
     // A later start finds the table that an earlier play built, with 0 at the centre.
     const uint32_t channels = std::min<uint32_t>(s.channels, b.music_channels);
     const uint32_t centre = b.clip_table + ClipTableSize(channels) / 2;
-    std::vector<GameStep> steps = {{.address = b.mixer_state + kMixerClipCentre, .values = {centre}, .size = 4},
-                                   {.address = centre, .values = {0}, .size = 1, .later_start = true}};
+    std::vector<GameStep> steps = {
+        {.address = b.mixer_state + kMixerClipCentre, .values = {centre}, .size = 4, .song_values = 0b1},
+        {.address = centre, .values = {0}, .size = 1, .later_start = true}};
     if (start.jingle)
     {
         // A jingle plays over a song at the manager's music volume.
         steps.push_back({.address = b.routines.music_volume | 1, .values = {m.music_volume}});
-        steps.push_back({.address = m.jingle | 1, .values = {m.object, uint32_t(song)}});
+        steps.push_back({.address = m.jingle | 1, .values = {m.object, uint32_t(song)}, .song_values = 0b10});
         return steps;
     }
 
@@ -401,7 +402,9 @@ std::vector<GameStep> StartSteps(const DriverInfo& info, int song)
         steps.push_back({.address = m.vcount | 1, .values = {m.object}});
     }
 
-    steps.push_back({.address = m.start | 1, .values = {m.object, uint32_t(song), start.frames, m.music_volume}});
+    steps.push_back({.address = m.start | 1,
+                     .values = {m.object, uint32_t(song), start.frames, m.music_volume},
+                     .song_values = 0b110});
     if (start.step_in_start)
     {
         steps.push_back({.address = m.music_ramp | 1, .values = {m.object}});

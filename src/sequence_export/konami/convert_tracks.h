@@ -754,11 +754,12 @@ private:
     int sound_ = -1;        // the duty, wave row or noise note of the note that's playing
 };
 
-// The older revisions' PSG output in one frame: the record that their output stage hands each PSG channel, and the
-// sides each channel plays on.
+// The older revisions' PSG output in one frame: the record that their output stage hands each PSG channel, the track
+// whose record it is, and the sides each channel plays on.
 struct Wct2004Psg
 {
     std::array<TrackOutput, kPsgTracks> records;
+    std::array<uint8_t, kPsgTracks> tracks = {0, 1, 2, 3};
     std::array<bool, kPsgTracks> left{}, right{};
 };
 
@@ -804,6 +805,7 @@ std::vector<Wct2004Psg> Wct2004PsgOutput(const Rom& rom, const DriverInfo& info,
                 {
                     p.records[1] = r;
                     p.records[1].vol = 0;
+                    p.tracks[1] = 0;
                 }
 
                 nr51 = uint8_t((nr51 << 1) | 0x11);
@@ -823,6 +825,7 @@ std::vector<Wct2004Psg> Wct2004PsgOutput(const Rom& rom, const DriverInfo& info,
                     {
                         p.records[t + 1] = r;
                         p.records[t + 1].vol = uint8_t(info.TableLevel(rom, vol, r.pan >> 4));
+                        p.tracks[t + 1] = uint8_t(t);
                     }
 
                     r.vol = uint8_t(info.TableLevel(rom, vol, r.pan & 15));
@@ -848,9 +851,11 @@ std::vector<Wct2004Psg> Wct2004PsgOutput(const Rom& rom, const DriverInfo& info,
     return frames;
 }
 
-// Turns every track's driver output into events, and ends the notes still playing where the song ends.
+// Turns every track's driver output into events, and ends the notes still playing where the song ends. `channels`,
+// where it isn't null, gets the track whose output each PSG channel plays in each frame (Wct2004Psg::tracks).
 std::array<std::vector<Event>, kTracks> RenderTracks(const Rom& rom, const DriverInfo& info, const Simulation& sim,
-                                                     std::vector<std::string>& warnings)
+                                                     std::vector<std::string>& warnings,
+                                                     std::vector<std::array<uint8_t, kPsgTracks>>* channels = nullptr)
 {
     std::array<std::vector<Event>, kTracks> events;
     const uint32_t end_frame = uint32_t(sim.frames.size());
@@ -876,6 +881,14 @@ std::array<std::vector<Event>, kTracks> RenderTracks(const Rom& rom, const Drive
     if (older)
     {
         psg = Wct2004PsgOutput(rom, info, sim);
+    }
+    if (channels != nullptr)
+    {
+        channels->assign(end_frame, {0, 1, 2, 3});
+        for (size_t f = 0; f < psg.size(); f++)
+        {
+            (*channels)[f] = psg[f].tracks;
+        }
     }
 
     for (int t = 0; t < kTracks; t++)

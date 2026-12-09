@@ -55,29 +55,18 @@ inline std::vector<int16_t> WavePatternCycle(const agblib::agb::Rom& rom, uint32
     return cycle;
 }
 
-// Appends `points` points of the noise channel's output at NR43 setting `nr43` to `sample`. The LFSR's clock is
-// 524288 / r / 2^(s+1) Hz, with r = 0 counting as 0.5. Each point moves it on by `step` / ((r ? 2r : 1) << s) steps.
-// The output is high while the LFSR's low bit is 0. A shift of 14 or 15 stops the clock, and the output is silent.
+// Appends `points` points of the noise channel's output at NR43 setting `nr43` to `sample`. Each point moves the
+// LFSR's clock on by `step` steps at a divisor of 1 (AdvanceNoise()). The output is high while the LFSR's low bit is 0.
+// A shift of 14 or 15 stops the clock, and the output is silent.
 inline void AppendNoise(sf2::Sample& sample, uint8_t nr43, uint32_t points, uint32_t step, double share)
 {
-    const int shift = nr43 >> 4;
-    const int ratio = nr43 & 7;
+    const bool runs = agblib::agb::NoiseClockRuns(nr43);
     uint32_t lfsr = 0x7FFF;
     uint32_t clock = 0;
     for (uint32_t i = 0; i < points; i++)
     {
-        sample.data.push_back(shift < 14 ? int16_t(std::lround(((lfsr & 1) ? -32767 : 32767) * share)) : 0);
-        if (shift >= 14)
-        {
-            continue;
-        }
-
-        clock += step;
-        const uint32_t den = uint32_t(ratio ? 2 * ratio : 1) << shift;
-        for (; clock >= den; clock -= den)
-        {
-            lfsr = NextLfsr(lfsr, (nr43 & 8) != 0);
-        }
+        sample.data.push_back(runs ? int16_t(std::lround(((lfsr & 1) ? -32767 : 32767) * share)) : 0);
+        lfsr = AdvanceNoise(lfsr, clock, step, nr43);
     }
 }
 

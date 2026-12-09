@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <variant>
 #include <vector>
@@ -14,8 +15,10 @@
 #include "seqlib/testing/check.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
+#include "xsflib/testing/kind_of.h"
 
 #include "agb_test_util.h"
+#include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
 #include "agblib/quintet/commands.h"
 #include "agblib/quintet/driver.h"
@@ -26,8 +29,9 @@ using xsflib::testing::Check;
 namespace
 {
 
+using agblib::agb::NoRoom;
 using agblib::testing::agb_tests::RomOf;
-using seqlib::testing::Throws;
+using xsflib::testing::KindOf;
 
 namespace quintet = agblib::quintet;
 using agblib::agb::kRomBase;
@@ -164,9 +168,9 @@ void TestGrow()
         InsertFirst(layout, 0, tempo);
     }
 
-    const bool threw = Throws<std::invalid_argument>([&] { quintet::Join(layout); });
+    const std::optional<agblib::agb::RoomKind> refused = KindOf<NoRoom>([&] { quintet::Join(layout); });
 
-    Check(threw, "a list that outgrows its room");
+    Check(refused == agblib::agb::RoomKind::kSongList, "a list that outgrows its room");
 }
 
 // A song whose length has its lowest bit set stays in the bytes.

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "agblib/agb/system.h"
 #include "agblib/agb/thumb.h"
 
 namespace agblib::mp2k
@@ -169,16 +170,6 @@ uint32_t FindInitFromMode(const Rom& rom, const DriverInfo& info, uint32_t& soun
     return init;
 }
 
-bool InRam(uint32_t address, uint32_t size)
-{
-    const auto inside = [&](uint32_t base, uint32_t region)
-    {
-        return address >= base && address - base <= region - size;
-    };
-
-    return inside(agb::kEwramBase, agb::kEwramSize) || inside(agb::kIwramBase, agb::kIwramSize);
-}
-
 // Reads the call of the output stage that follows the call of SoundMain at `call`, into `routines`. Returns false when
 // the code there has neither shape.
 bool ReadOutputCall(const Rom& rom, uint32_t call, GameRoutines& routines)
@@ -257,8 +248,8 @@ bool FindCamelotRoutines(const Rom& rom, const std::vector<uint32_t>& vsyncs, Ga
         }
     }
 
-    if (!mixer || !routines.pcm_buffer || !InRam(routines.pcm_buffer, 4 * kPcmBufferSize) ||
-        !InRam(routines.counter_copy, 1))
+    if (!mixer || !routines.pcm_buffer || !agb::InWorkRam(routines.pcm_buffer, 4 * kPcmBufferSize) ||
+        !agb::InWorkRam(routines.counter_copy, 1))
     {
         error = "Camelot's SoundMain has no jump to the mixer, or no buffer";
         return false;
@@ -270,7 +261,7 @@ bool FindCamelotRoutines(const Rom& rom, const std::vector<uint32_t>& vsyncs, Ga
         const uint32_t destination = rom.U32(pool + 4);
         const uint32_t control = rom.U32(pool + 8);
         const uint32_t size = 4 * (control & 0xFFFF);
-        if ((control & 0xFFFF0000) == kCopyControl && rom.Contains(source, size) && InRam(destination, size) &&
+        if ((control & 0xFFFF0000) == kCopyControl && rom.Contains(source, size) && agb::InWorkRam(destination, size) &&
             mixer >= destination && mixer < destination + size)
         {
             routines.copy_source = source;
@@ -424,7 +415,7 @@ GameDriver::GameDriver(const Rom& rom, const DriverInfo& info, const GameRoutine
     }
 
     sound_info_ = system_.Load(kSoundInfoPointer, 4);
-    if (!InRam(sound_info_, kSoundInfoPcmBuffer + 2 * kPcmBufferSize))
+    if (!agb::InWorkRam(sound_info_, kSoundInfoPcmBuffer + 2 * kPcmBufferSize))
     {
         throw std::runtime_error("the driver's init left no SoundInfo");
     }
@@ -450,7 +441,7 @@ void GameDriver::Start(int song)
     }
 
     const uint32_t player = info_.player_table + kPlayerEntrySize * rom_.U16(entry + 4);
-    if (!rom_.Contains(player, kPlayerEntrySize) || !InRam(rom_.U32(player), 8))
+    if (!rom_.Contains(player, kPlayerEntrySize) || !agb::InWorkRam(rom_.U32(player), 8))
     {
         throw std::runtime_error("song " + std::to_string(song) + "'s music player is past the player table");
     }

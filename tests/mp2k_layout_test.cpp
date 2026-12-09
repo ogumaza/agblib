@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -17,8 +18,10 @@
 #include "ntdlib/commands/sequence.h"
 #include "ntdlib/sar/layout.h"
 #include "seqlib/testing/check.h"
+#include "xsflib/testing/kind_of.h"
 
 #include "agb_test_util.h"
+#include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
 #include "agblib/mp2k/commands.h"
 #include "agblib/mp2k/driver.h"
@@ -29,8 +32,10 @@
 namespace
 {
 
+using agblib::agb::NoRoom;
 using agblib::testing::agb_tests::RomOf;
 using seqlib::testing::Throws;
+using xsflib::testing::KindOf;
 
 using agblib::agb::kRomBase;
 using agblib::agb::Rom;
@@ -567,9 +572,9 @@ void TestFiller()
     SEQLIB_REQUIRE(ReadSong(rom, info, 1, second));
     Insert(layout, 0, 1, layout.sequences[0].items[1]);
 
-    bool refused = Throws<std::invalid_argument>([&] { JoinOf(layout); });
+    std::optional<agblib::agb::RoomKind> refused = KindOf<NoRoom>([&] { JoinOf(layout); });
 
-    SEQLIB_CHECK(refused);
+    SEQLIB_CHECK(refused == agblib::agb::RoomKind::kRom);
 
     // With filler, the song goes 256 bytes into the run, and its header's copy follows it. The ROM keeps its size, and
     // its other bytes stay.
@@ -609,10 +614,10 @@ void TestFiller()
     const Rom short_run = FillerCart(kLargestRom, {{0x38000, kLeastFillerRun - 1}});
     Layout cramped = Cut(short_run, Detect(short_run));
     Insert(cramped, 0, 1, cramped.sequences[0].items[1]);
-    refused = Throws<std::invalid_argument>(
-        [&] { Join(cramped.sequences, cramped.pieces, cramped.fields, JoinOptions{.filler = true}); });
+    refused =
+        KindOf<NoRoom>([&] { Join(cramped.sequences, cramped.pieces, cramped.fields, JoinOptions{.filler = true}); });
 
-    SEQLIB_CHECK(refused);
+    SEQLIB_CHECK(refused == agblib::agb::RoomKind::kRom);
 
     // Where the free space at the ROM's end has room for the song, the option changes nothing.
     const Rom small = TwoSongs();

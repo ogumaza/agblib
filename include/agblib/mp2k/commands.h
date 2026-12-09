@@ -52,6 +52,22 @@ namespace agblib::mp2k
 // kCmdWait plus its length code. Code i gives a length of ClockLength(i) ticks.
 inline constexpr int kLengthCodes = 49;
 
+// Returns the kind of the command of kCmdMemAcc's operation `operation`. ntdlib's kinds of the changes and the
+// comparisons are in the order of MemAccOperation::code. This function and Sequencer::MemAcc depend on it.
+constexpr ntdlib::commands::Kind MemAccKind(const MemAccOperation& operation)
+{
+    using ntdlib::commands::Kind;
+    static_assert(int(Kind::kAddVariable) == int(Kind::kSetVariable) + 1 &&
+                  int(Kind::kSubtractVariable) == int(Kind::kSetVariable) + 2);
+    static_assert(int(Kind::kJumpIfNotEqual) == int(Kind::kJumpIfEqual) + 1 &&
+                  int(Kind::kJumpIfGreater) == int(Kind::kJumpIfEqual) + 2 &&
+                  int(Kind::kJumpIfGreaterOrEqual) == int(Kind::kJumpIfEqual) + 3 &&
+                  int(Kind::kJumpIfLessOrEqual) == int(Kind::kJumpIfEqual) + 4 &&
+                  int(Kind::kJumpIfLess) == int(Kind::kJumpIfEqual) + 5);
+    return static_cast<Kind>(static_cast<int>(operation.jumps ? Kind::kJumpIfEqual : Kind::kSetVariable) +
+                             operation.code);
+}
+
 // The length code of the longest length up to `length` ticks: 0 for a length below 1 tick.
 inline int UsualLengthCode(int64_t length)
 {
@@ -62,6 +78,20 @@ inline int UsualLengthCode(int64_t length)
     }
 
     return code;
+}
+
+// The length code whose length is `length` ticks, or nothing where no code's length is `length`.
+inline std::optional<int> LengthCode(int64_t length)
+{
+    for (int i = 0; i < kLengthCodes; i++)
+    {
+        if (ClockLength(i) == length)
+        {
+            return i;
+        }
+    }
+
+    return std::nullopt;
 }
 
 // What a track keeps for the commands that leave bytes out: the running status, and the last key and velocity.
@@ -195,15 +225,7 @@ PlayedCommand ReadPlayedCommand(const ByteAt& byte_at, uint32_t at, const Runnin
                 command.encoding.arguments = static_cast<uint8_t>(count);
             }
 
-            // The code of the longest length up to the note's length gives the usual code (UsualLengthCode). The loop
-            // stays here: a call in its place changes the machine code of the sequencers that read commands.
-            int usual_code = 0;
-            for (int i = 0; i < kLengthCodes && ClockLength(i) <= command.value.value; i++)
-            {
-                usual_code = i;
-            }
-
-            if (length_code != usual_code)
+            if (length_code != UsualLengthCode(command.value.value))
             {
                 command.encoding.length_code = static_cast<uint8_t>(length_code);
             }
@@ -246,11 +268,11 @@ PlayedCommand ReadPlayedCommand(const ByteAt& byte_at, uint32_t at, const Runnin
     case kCmdMemAcc:
         {
             // Operations 0 to 5 change a byte of the memory area, with the value or with the byte that the value names.
-            // Operations 6 to 17 compare the byte in the same two ways, and jump.
+            // Operations 6 to 17 compare the byte in the same two ways, and jump (MemAccOperationOf).
             const uint8_t op = next_byte();
             const uint8_t index = next_byte();
             const uint8_t value = next_byte();
-            if (op > 17)
+            if (op >= kMemAccOperations)
             {
                 command.kind = Kind::kOther;
                 command.encoding.opcode = kCmdMemAcc;
@@ -258,18 +280,16 @@ PlayedCommand ReadPlayedCommand(const ByteAt& byte_at, uint32_t at, const Runnin
                 break;
             }
 
+            const MemAccOperation operation = MemAccOperationOf(op);
             command.index = index;
             command.value.value = value;
-            if (op < 6)
+            command.kind = MemAccKind(operation);
+            command.value.source = operation.named ? Source::kVariable : Source::kValue;
+            if (operation.jumps)
             {
-                command.kind = static_cast<Kind>(static_cast<int>(Kind::kSetVariable) + op % 3);
-                command.value.source = op >= 3 ? Source::kVariable : Source::kValue;
-                break;
+                command.target = u32();
             }
 
-            command.kind = static_cast<Kind>(static_cast<int>(Kind::kJumpIfEqual) + op % 6);
-            command.value.source = op >= 12 ? Source::kVariable : Source::kValue;
-            command.target = u32();
             break;
         }
 

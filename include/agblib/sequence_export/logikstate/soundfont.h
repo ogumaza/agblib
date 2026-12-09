@@ -17,6 +17,7 @@ namespace agblib::sequence_export::logikstate
 
 using agblib::agb::Rom;
 using agblib::logikstate::Module;
+using agblib::sequence_export::agb::kModuleSampleDigits;
 using agblib::sequence_export::agb::ModuleInstruments;
 using agblib::sequence_export::agb::Sf2File;
 
@@ -63,7 +64,7 @@ public:
     Sf2File Build(const Rom& rom) const;
 
 private:
-    ModuleInstruments<PlayedSample> instruments_;
+    ModuleInstruments<PlayedSample> instruments_{kModuleSampleDigits};
 };
 
 // Returns the rate in hertz at which the player plays kRootPitch of a sample with fine tune `fine_tune` in `module`.

@@ -81,6 +81,7 @@ using agblib::sequence_export::agb::LevelTally;
 using agblib::sequence_export::agb::MelodicChannel;
 using agblib::sequence_export::agb::MidiFile;
 using agblib::sequence_export::agb::MidiTrack;
+using agblib::sequence_export::agb::NoiseClock;
 using agblib::sequence_export::agb::PsgModel;
 using agblib::sequence_export::agb::PsgRegisters;
 using agblib::sequence_export::agb::Sf2File;
@@ -1047,14 +1048,6 @@ struct PitchPoint
     int pitch;
 };
 
-// Returns the rate in Hz of the noise generator's steps at a noise setting: 524288 Hz divided by the ratio (0 counts as
-// 0.5) and by 2 to the power of the shift + 1.
-double NoiseClock(uint32_t setting)
-{
-    const uint32_t ratio = setting & 7;
-    return 524288.0 / (ratio ? double(ratio) : 0.5) / double(uint32_t(2) << (setting >> 4));
-}
-
 // Returns the pitch offset that makes the SoundFont play a PSG note the way the driver plays it with the track's pitch
 // offset `pitch`. The driver plays a noise note at the noise setting of its key and the offset's whole semitones. That
 // steps through the noise settings 4 to an octave. It plays a square or wave note whose key and offset come to less
@@ -1065,7 +1058,8 @@ int PsgPitch(const Note& n, int pitch)
     if (n.psg == 4)
     {
         const double ratio =
-            NoiseClock(KeyToPsgFrequency(4, std::max(key, 0), 0)) / NoiseClock(KeyToPsgFrequency(4, n.play_key, 0));
+            NoiseClock(uint8_t(KeyToPsgFrequency(4, std::max(key, 0), 0))) /
+            NoiseClock(uint8_t(KeyToPsgFrequency(4, n.play_key, 0)));
         return int(std::lround(256.0 * 12.0 * std::log2(ratio)));
     }
 

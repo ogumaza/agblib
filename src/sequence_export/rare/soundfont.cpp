@@ -29,7 +29,6 @@ using agblib::rare::ReadInstrument;
 using agblib::rare::SampleValid;
 using agblib::rare::SplitInstrument;
 using agblib::rare::SustainLevel;
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
 using agblib::sequence_export::agb::AddTuning;
 using agblib::sequence_export::agb::AddVolumeEnvelope;
@@ -37,9 +36,7 @@ using agblib::sequence_export::agb::Centibels;
 using agblib::sequence_export::agb::FadeSeconds;
 using agblib::sequence_export::agb::kInstant;
 using agblib::sequence_export::agb::kSilent;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 using agblib::sequence_export::agb::Timecents;
 namespace
 {
@@ -231,8 +228,8 @@ void SoundfontBuilder::AddPreset(int bank, int program, int instrument)
         return;
     }
 
-    file_.presets.push_back(
-        MakePreset("Program " + std::to_string(program), uint16_t(bank), uint16_t(program), instrument));
+    file_.presets.push_back(sf2::InstrumentPreset("Program " + std::to_string(program), uint16_t(bank),
+                                                  uint16_t(program), uint16_t(instrument)));
 }
 
 void SoundfontBuilder::AddMutes()
@@ -281,8 +278,7 @@ int SoundfontBuilder::SampleFor(const Instrument& inst)
     {
         s.loop_start = length - inst.loop_length;
         s.loop_end = length;
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     file_.samples.push_back(s);

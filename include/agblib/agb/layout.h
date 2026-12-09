@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "ntdlib/sar/layout.h"
+#include "xsflib/kind_error.h"
 
 #include "agblib/agb/encoded.h"
 #include "agblib/agb/rom.h"
@@ -28,6 +29,17 @@ inline constexpr uint32_t kLargestRom = 0x02000000;
 // The bytes that the free space and a filler run leave clear of the data before them: data that happens to end with the
 // run's byte. A filler run also ends this many bytes before its run's end.
 inline constexpr uint32_t kFreeSpaceMargin = 256;
+
+// Where a join finds no room for its data.
+enum class RoomKind
+{
+    kRom,      // the GBA's 32 MiB, and the filler runs where the join may use them
+    kSongList, // a driver's list of songs, whose room the driver's code fixes
+};
+
+// A join that has no room for its data, a std::invalid_argument. The message says what doesn't fit. A caller tells this
+// refusal from the others by the type and by Kind(), never by the message.
+using NoRoom = xsflib::KindError<RoomKind>;
 
 // `size` bytes of a ROM from `start`, counted from the ROM's start.
 struct Span

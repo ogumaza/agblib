@@ -111,7 +111,7 @@ std::vector<uint32_t> HeaderTracks(std::span<const ntdlib::sar::Piece> pieces,
 // std::invalid_argument for a piece of padding, a sequence piece without a sequence or a run after it that has no
 // room for the header that its first byte gives, a header of more than kMaxTracks tracks, a field that isn't in a run
 // or names a place that the pieces don't have, an address past 32 bits, and a ROM that would outgrow kLargestRom
-// without room in the filler runs. Throws the exceptions of EncodeSequence.
+// without room in the filler runs. The last is an agb::NoRoom. Throws the exceptions of EncodeSequence.
 std::vector<uint8_t> Join(std::span<const ntdlib::commands::Sequence> sequences,
                           std::span<const ntdlib::sar::Piece> pieces, std::span<const ntdlib::sar::Field> fields,
                           const JoinOptions& options = {});

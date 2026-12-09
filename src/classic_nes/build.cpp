@@ -116,7 +116,7 @@ bool ReadLoader(const Rom& rom, Build& build)
     build.system_stack = build.loader + kSystemStackOffset;
 
     return rom.Contains(build.loader_source, 4) && build.loader_size <= kMaxLoaderSize && build.loader % 4 == 0 &&
-           build.loader >= agb::kIwramBase && build.loader + build.loader_size <= agb::kIwramBase + agb::kIwramSize;
+           agb::InIwram(build.loader, build.loader_size);
 }
 
 // Reads the tables of the first generation's entry code.

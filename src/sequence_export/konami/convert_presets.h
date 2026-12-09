@@ -289,8 +289,9 @@ Programs AddPresets(const Usage& usage, SoundfontBuilder& sf, const Rom& rom, co
 
         const std::optional<BankProgram> slot = sf.Banks().Next();
         programs.fits = programs.fits && slot;
-        const sf2::Preset p = MakePreset(prefix + name, uint16_t(slot ? slot->bank : 0),
-                                         uint16_t(slot ? slot->program : 0), int(file.instruments.size()) - 1);
+        const sf2::Preset p =
+            sf2::InstrumentPreset(prefix + name, uint16_t(slot ? slot->bank : 0), uint16_t(slot ? slot->program : 0),
+                                  uint16_t(file.instruments.size() - 1));
         file.presets.push_back(p);
 
         return BankProgram{p.bank, p.program};

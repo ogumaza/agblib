@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 2.3.1 LANGUAGES C CXX)
+project(agblib VERSION 3.0.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -35,7 +35,7 @@ if (NOT TARGET ntdlib::common)
         endif()
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 9.2 REQUIRED)
+        find_package(ntdlib 10.0 REQUIRED)
     endif()
 endif()
 
@@ -289,8 +289,9 @@ xsflib_add_project_test(agblib chain_of_memories agblib::chain_of_memories)
 
 # Enough of a GBA to run a game's sound driver on the ARM interpreter: the memories, the I/O registers, the DMA's
 # immediate transfers and the BIOS's calls that the drivers make. A game's MP2K driver runs on it (mp2k_game) as the
-# reference for agblib's model of the driver.
-xsflib_add_project_library(agblib agb_system src/agb/system.cpp)
+# reference for agblib's model of the driver. The run of a game's steps (game_steps.h) and the base of the game drivers
+# that mix for the FIFOs (fifo_game_driver.h) build on it.
+xsflib_add_project_library(agblib agb_system src/agb/fifo_game_driver.cpp src/agb/game_steps.cpp src/agb/system.cpp)
 target_link_libraries(agblib_agb_system PUBLIC agblib::agb ntdlib::arm)
 xsflib_add_project_test(agblib agb_system agblib::agb_system)
 

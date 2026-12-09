@@ -12,11 +12,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <map>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#include "ntdlib/sequence_export/steps/module_instruments.h"
+#include "ntdlib/sequence_export/steps/module_loop.h"
+#include "ntdlib/sequence_export/steps/module_midi.h"
+#include "ntdlib/sequence_export/steps/module_notes.h"
 
 #include "agblib/agb/rom.h"
 #include "agblib/agb/song_plan.h"
@@ -34,12 +38,17 @@ using agblib::agb::LoopStart;
 // the MIDI tick nearest its place in its row.
 constexpr uint32_t kModuleRowTicks = 120;
 
-// The cents by which a note's pitch can miss its key before its bend makes up the difference: more than the table of
-// periods misses equal temperament by in the octaves that modules use.
-constexpr double kModuleTuningCents = 3;
+// The cents by which a note's pitch can miss its key before its bend makes up the difference, the longest conversion in
+// seconds, the stretch of a song that the conversion covers in rows, and the steps and notes of a channel (ntdlib's
+// steps).
+using ntdlib::sequence_export::steps::kModuleMaxSeconds;
+using ntdlib::sequence_export::steps::kModuleTuningCents;
+using ntdlib::sequence_export::steps::ModuleNote;
+using ntdlib::sequence_export::steps::ModulePlan;
+using ntdlib::sequence_export::steps::ModuleSound;
 
-// The longest conversion, in seconds.
-constexpr uint64_t kModuleMaxSeconds = 60 * 60;
+// The digits of a sample's number in the names of a module's presets.
+constexpr int kModuleSampleDigits = 2;
 
 // Returns the warning of a conversion of song `song` when the driver has no such song.
 inline std::string MissingSongWarning(int song)
@@ -88,15 +97,6 @@ struct ModuleRow
     uint32_t samples = 0; // its length
 };
 
-// The stretch of a song that the conversion covers, in rows.
-struct ModulePlan
-{
-    bool loops = false;
-    size_t loop_start = 0; // the first row whose place in the module comes back
-    size_t loop_end = 0;   // where it comes back
-    size_t end = 0;
-};
-
 // The model's output for the stretch of a song that the plan covers, apart from the channels.
 struct ModuleRun
 {
@@ -124,6 +124,23 @@ struct ModuleSimulation : ModuleRun
     }
 
     std::vector<Voice> voices; // `channels` a step, step by step
+};
+
+// The level of a side that plays a sample's points at full scale: the MIDI writer's full scale.
+constexpr double kModuleFullLevel = 128;
+
+// A channel after a step, as the conversions of the module drivers read it. `Played` is the driver's record of a
+// sample as a note plays it.
+template <typename Played>
+struct ModuleVoice
+{
+    bool playing = false;
+    uint32_t starts = 0; // the channel's count of the starts of its sample
+    Played sample;       // with the point that the channel plays next as its offset
+    int number = 0;      // the sample's number in its module, or the instrument's
+    double rate = 0;     // Hz
+    double left = 0;     // where kModuleFullLevel is full scale
+    double right = 0;
 };
 
 // Returns true if a channel plays at a level above 0.
@@ -176,9 +193,7 @@ public:
 
 private:
     ModuleRun& run_;
-    int loops_;
-    LoopStart start_pass_;
-    std::map<Place, size_t> places_;
+    ntdlib::sequence_export::steps::LoopSearch<Place> search_;
     size_t end_ = SIZE_MAX;
 };
 
@@ -189,89 +204,77 @@ void TrimVoices(ModuleSimulation<Voice>& sim)
     sim.voices.resize(sim.steps.size() * sim.channels);
 }
 
-// A row or a tick of a note: how far its pitch is from the note's key, in semitones, and the levels of its sides.
-struct ModuleSound
+// Adds a step at `time` to `sim`: each of its channels after the step, `voice_of(channel)` for channels 0 up to
+// `sim.channels`, then the step to `recorder`.
+template <typename Voice, typename VoiceOf>
+void AddModuleStep(ModuleSimulation<Voice>& sim, ModuleRecorder& recorder, uint64_t time, const VoiceOf& voice_of)
 {
-    size_t step = 0;
-    double bend = 0;
-    double left = 0;
-    double right = 0;
-};
+    bool sounds = false;
+    for (uint32_t c = 0; c < sim.channels; c++)
+    {
+        sim.voices.push_back(voice_of(c));
+        sounds = sounds || Sounding(sim.voices.back());
+    }
 
-// A note: a sample that a channel plays from the step that starts it until it stops, another starts or the song ends.
-struct ModuleNote
+    recorder.AddStep(time, sounds);
+}
+
+// Records a tick of `player`, a model that reads its rows on its ticks, into `sim` until the run is full. A row that
+// the tick read comes first. Its place in the module has the speed and `tempo` in its state, and `visit` says whether
+// the place counts for the loop. Its length is its ticks at the row's speed, at least 1. The channels after the tick
+// follow (AddModuleStep()), once a row has played. `Player` has the methods RowRead(), RowOrder(), RowNumber(),
+// Speed(), TickSamples() and Elapsed().
+template <typename Voice, typename Player, typename VoiceOf>
+void RecordModuleTick(ModuleSimulation<Voice>& sim, ModuleRecorder& recorder, const Player& player, uint32_t tempo,
+                      bool visit, const VoiceOf& voice_of)
 {
-    size_t on = 0; // in steps
-    size_t off = 0;
-    int key = 0;
-    int program = 0;
-    std::vector<ModuleSound> sounds;
-};
+    if (recorder.Full())
+    {
+        return;
+    }
+
+    if (player.RowRead())
+    {
+        const std::vector<uint32_t> state = {player.Speed(), tempo};
+        if (visit)
+        {
+            recorder.Visit({player.RowOrder(), player.RowNumber(), state});
+        }
+
+        recorder.AddRow(player.RowOrder(), player.RowNumber(),
+                        std::max<uint32_t>(player.Speed(), 1) * player.TickSamples());
+    }
+
+    if (sim.rows.empty())
+    {
+        return;
+    }
+
+    AddModuleStep(sim, recorder, player.Elapsed(), voice_of);
+}
 
 // Returns the notes of channel `c`, adding their instruments to `instruments`. `Instruments` has the method
-// `int Program(const Sample& sample, int number)`. A SoundFont sample plays its rate on key `root_key`.
+// `int Program(const Sample& sample, int number)`. A SoundFont sample plays its rate on key `root_key`. A channel
+// starts a note where its count of notes and changes of sample changes.
 template <typename Voice, typename Instruments>
 std::vector<ModuleNote> MakeModuleNotes(const ModuleSimulation<Voice>& sim, uint32_t c, Instruments& instruments,
                                         int root_key)
 {
-    std::vector<ModuleNote> notes;
-    bool open = false;
-    double start_rate = 0, tuning = 0;
-    const size_t end = sim.steps.size() - 1;
-    for (size_t i = 0; i <= end; i++)
+    const auto voice_at = [&](size_t step) -> const Voice&
     {
-        const Voice& v = sim.VoiceAt(i, c);
-        const Voice* last = i > 0 ? &sim.VoiceAt(i - 1, c) : nullptr;
-        const bool started = v.playing && (!last || !last->playing || v.starts != last->starts);
-        if (open && (!v.playing || started || i == end))
-        {
-            notes.back().off = i;
-            open = false;
-        }
-
-        if (i == end)
-        {
-            break;
-        }
-
-        // A note's key is the one nearest its pitch, and a pitch that misses it by more than the table of periods does
-        // starts with a bend.
-        if (v.playing && !open && v.rate > 0)
-        {
-            ModuleNote n;
-            n.on = i;
-            n.program = instruments.Program(v.sample, v.number);
-            const double semitones = 12 * std::log2(v.rate / v.sample.rate);
-            n.key = std::clamp(int(std::lround(root_key + semitones)), 0, 127);
-            tuning = semitones - (n.key - root_key);
-            if (std::fabs(tuning) * 100 < kModuleTuningCents)
-            {
-                tuning = 0;
-            }
-
-            start_rate = v.rate;
-            notes.push_back(n);
-            open = true;
-        }
-
-        // Each row and tick of the note: its pitch in a bend from its key, and its levels.
-        if (open)
-        {
-            ModuleSound s;
-            s.step = i;
-            s.bend = notes.back().sounds.empty() ? tuning : notes.back().sounds.back().bend;
-            if (v.rate > 0)
-            {
-                s.bend = tuning + 12 * std::log2(v.rate / start_rate);
-            }
-
-            s.left = v.left;
-            s.right = v.right;
-            notes.back().sounds.push_back(s);
-        }
-    }
-
-    return notes;
+        return sim.VoiceAt(step, c);
+    };
+    const auto started = [](const Voice& v, const Voice& last)
+    {
+        return v.starts != last.starts;
+    };
+    const auto start_note = [&](const Voice& v, ModuleNote& n)
+    {
+        n.program = instruments.Program(v.sample, v.number);
+        return double(v.sample.rate);
+    };
+    return ntdlib::sequence_export::steps::MakeModuleNotes<ModuleNote>(sim.steps.size(), root_key, voice_at, started,
+                                                                       start_note);
 }
 
 // MIDI timing. Each row lasts kModuleRowTicks MIDI ticks, and the tempo sets its length.
@@ -315,11 +318,12 @@ template <typename Instruments, typename Voice, typename Simulate>
 bool PlayModule(const Simulate& simulate, const ConvertSettings& settings, Instruments& instruments, int root_key,
                 ModuleSimulation<Voice>& sim, std::vector<std::vector<ModuleNote>>& notes, SongReport& report)
 {
-    sim = simulate(settings.loops, LoopStart::kFirstPass);
-    if (sim.plan.loops && !FirstPassRepeats<Instruments>(simulate(2, LoopStart::kFirstPass), root_key))
+    namespace steps = ntdlib::sequence_export::steps;
+    const auto first_pass_repeats = [&](const ModuleSimulation<Voice>& two)
     {
-        sim = simulate(settings.loops, LoopStart::kSecondPass);
-    }
+        return FirstPassRepeats<Instruments>(two, root_key);
+    };
+    sim = steps::SimulateModule(simulate, settings.loops, first_pass_repeats);
 
     report.warnings = sim.warnings;
     if (sim.rows.empty())
@@ -327,15 +331,11 @@ bool PlayModule(const Simulate& simulate, const ConvertSettings& settings, Instr
         return false;
     }
 
-    notes.assign(sim.channels, {});
-    for (uint32_t c = 0; c < sim.channels; c++)
+    const auto make = [&](size_t c)
     {
-        if ((settings.track_mask >> c) & 1)
-        {
-            notes[c] = MakeModuleNotes(sim, c, instruments, root_key);
-            report.tracks += notes[c].empty() ? 0 : 1;
-        }
-    }
+        return MakeModuleNotes(sim, uint32_t(c), instruments, root_key);
+    };
+    report.tracks += steps::MakeChannelNotes(sim.channels, settings.track_mask, notes, make);
 
     return true;
 }
@@ -350,79 +350,9 @@ using ntdlib::sequence_export::steps::WriteModuleConductor;
 std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string& about, const ModuleRun& run,
                                      const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes);
 
-// The instruments of the conversions of modules: each is a sample as a note plays it, from a given point. `Played` is a
-// driver's record of such a sample. It's ordered, and it has the point in its field `offset`. Instruments become
-// SoundFont presets, numbered in order of first use.
-template <typename Played>
-class ModuleInstruments
-{
-public:
-    // Returns the program of `sample`, number `number` in its module, adding it if it's new. Programs from 128 on go in
-    // the banks after the first.
-    int Program(const Played& sample, int number)
-    {
-        return programs_.try_emplace(sample, Instrument{number, int(programs_.size())}).first->second.program;
-    }
-
-    // Returns the SoundFont of the instruments. `make_sample(sample, name)` returns the SoundFont sample of `sample`
-    // played from its first point. The instruments of every start point of a sample share it. A preset's name is
-    // "Sample" and the sample's number, with "+" and the point for a note that starts within the sample.
-    template <typename MakeSample>
-    Sf2File Build(const MakeSample& make_sample) const
-    {
-        namespace sf2 = seqlib::sf2;
-        Sf2File f;
-        std::map<Played, int> samples;
-        for (const auto& [played, inst] : programs_)
-        {
-            char name[32];
-            std::snprintf(name, sizeof name, "Sample %02d", inst.number);
-
-            // The SoundFont's sample. The instruments of every start point share it.
-            Played whole = played;
-            whole.offset = 0;
-            auto it = samples.find(whole);
-            if (it == samples.end())
-            {
-                f.samples.push_back(make_sample(whole, name));
-                it = samples.emplace(whole, int(f.samples.size()) - 1).first;
-            }
-
-            // A note that starts within the sample starts its zone there.
-            sf2::Zone z;
-            z.generators.push_back(sf2::Generator::Range(sf2::kKeyRange, 0, 127));
-            if (played.offset)
-            {
-                z.generators.push_back(sf2::Generator::Value(sf2::kStartAddrsOffset, int(played.offset % 32768)));
-                if (played.offset >= 32768)
-                {
-                    z.generators.push_back(
-                        sf2::Generator::Value(sf2::kStartAddrsCoarseOffset, int(played.offset / 32768)));
-                }
-
-                std::snprintf(name, sizeof name, "Sample %02d +%u", inst.number, unsigned(played.offset));
-            }
-
-            z.generators.push_back(
-                sf2::Generator::Value(sf2::kSampleModes, Looped(f.samples[size_t(it->second)]) ? 1 : 0));
-            z.generators.push_back(sf2::Generator::Value(sf2::kSampleId, it->second));
-            f.instruments.push_back(MakeInstrument(name, {z}));
-            f.presets.push_back(MakePreset(name, uint16_t(inst.program / 128), uint16_t(inst.program % 128),
-                                           int(f.instruments.size()) - 1));
-        }
-
-        return f;
-    }
-
-private:
-    struct Instrument
-    {
-        int number = 0;
-        int program = 0;
-    };
-
-    std::map<Played, Instrument> programs_;
-};
+// The instruments of the conversions of modules (ntdlib's steps). The drivers name their samples with
+// kModuleSampleDigits digits and build an Sf2File.
+using ntdlib::sequence_export::steps::ModuleInstruments;
 
 // Writes a song's MIDI file to `stem`.mid, and `soundfont` to `stem`.sf2 unless it's null, and sets the report's
 // paths. With `midi_bytes`, the files' bytes go to `midi_bytes` and `sf2_bytes` instead, and the report names no

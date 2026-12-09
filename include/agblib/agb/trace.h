@@ -12,16 +12,15 @@
 #include <utility>
 #include <vector>
 
+#include "xsflib/text.h"
+
 namespace agblib::agb
 {
 
-// Prints `bytes` in hex, two digits a byte.
+// Prints `bytes` in hex, two digits a byte (xsflib::HexBytes).
 inline void PrintHex(std::FILE* out, std::span<const uint8_t> bytes)
 {
-    for (uint8_t b : bytes)
-    {
-        std::fprintf(out, "%02x", b);
-    }
+    std::fputs(xsflib::HexBytes(bytes).c_str(), out);
 }
 
 // Prints a frame's line for a record that has changed since the last one printed: the frame, `name` and the record in

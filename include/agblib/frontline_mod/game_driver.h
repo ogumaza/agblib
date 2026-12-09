@@ -11,39 +11,29 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
 
+#include "agblib/agb/fifo_game_driver.h"
 #include "agblib/agb/rom.h"
-#include "agblib/agb/system.h"
 #include "agblib/frontline_mod/driver.h"
 
 namespace agblib::frontline_mod
 {
 
-class GameDriver
+class GameDriver : public agb::FifoGameDriver
 {
 public:
     // Loads the cartridge, copies the image of IWRAM and makes the game's set-up. Throws std::runtime_error when a
     // routine fails.
     GameDriver(const Rom& rom, const DriverInfo& info);
-    GameDriver(const GameDriver&) = delete;
-    GameDriver& operator=(const GameDriver&) = delete;
 
     // Starts the module at `module` at order `order` through the game's start, with the fade step `step`.
     void Start(uint32_t module, uint32_t order, int32_t step);
 
-    // Runs the player and the mixer once.
+    // Runs the player and the mixer once. The frame's bytes are for FIFO A.
     void Frame();
-
-    // The bytes that the last frame's mix wrote for FIFO A.
-    const std::vector<int8_t>& Output() const;
-
-    agb::System& Gba();
 
 private:
     const DriverInfo& info_;
-    agb::System system_;
-    std::vector<int8_t> output_;
 };
 
 } // namespace agblib::frontline_mod

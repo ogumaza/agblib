@@ -18,6 +18,8 @@
 #include "ntdlib/commands/encoding.h"
 #include "ntdlib/commands/sequence.h"
 #include "ntdlib/commands/units.h"
+#include "xsflib/bytes.h"
+#include "xsflib/mapped_bytes.h"
 
 namespace agblib::mp2k
 {
@@ -57,12 +59,9 @@ int MostArguments(Kind kind, int note_arguments)
 // The code of the wait of `length` ticks, or nothing where no code's length is `length`.
 std::optional<uint8_t> WaitCode(int64_t length)
 {
-    for (int i = 0; i < kLengthCodes; i++)
+    if (const std::optional<int> code = LengthCode(length))
     {
-        if (ClockLength(i) == length)
-        {
-            return static_cast<uint8_t>(kCmdWait + i);
-        }
+        return static_cast<uint8_t>(kCmdWait + *code);
     }
 
     return std::nullopt;
@@ -445,15 +444,20 @@ struct Bytes
     uint32_t base = 0;
     int note_arguments = 3;
 
+    xsflib::MappedBytes View() const
+    {
+        return xsflib::MappedBytes(data, base);
+    }
+
     bool Inside(uint32_t address) const
     {
-        return address >= base && address - base < data.size();
+        return View().Contains(address);
     }
 
     // The byte at `address`, or 0 past the bytes: a note there would read it, and run past them.
     uint8_t At(uint32_t address) const
     {
-        return Inside(address) ? data[address - base] : uint8_t{0};
+        return View().U8(address);
     }
 
     // The offset of `address` in the bytes, or nothing outside them.
@@ -469,7 +473,8 @@ std::optional<Step> ReadAt(const Bytes& bytes, uint32_t at, const RunningState& 
 {
     const PlayedCommand played = ReadPlayedCommand([&bytes](uint32_t address) { return bytes.At(address); },
                                                    bytes.base + at, state, bytes.note_arguments);
-    if (!played.valid || played.next - bytes.base > bytes.data.size())
+    // The command may end at the end of the bytes: the range at `next` holds no bytes.
+    if (!played.valid || !xsflib::Holds(bytes.data.size(), bytes.base, played.next, 0))
     {
         return std::nullopt;
     }

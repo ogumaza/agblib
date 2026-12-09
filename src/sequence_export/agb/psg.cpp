@@ -15,11 +15,13 @@
 #include "seqlib/sf2/presets.h"
 
 #include "agblib/agb/gba.h"
+#include "agblib/agb/noise.h"
 #include "agblib/sequence_export/agb/sf2.h"
 
 namespace agblib::sequence_export::agb
 {
 using agblib::agb::kFrameCycles;
+using agblib::agb::kNoiseClock;
 using agblib::agb::kSecondCycles;
 
 namespace
@@ -35,9 +37,6 @@ constexpr size_t kMaxNoiseFrames = 240;
 // The CPU cycles between the frame sequencer's ticks of the envelope (64 Hz) and of the length counter (256 Hz).
 constexpr uint64_t kEnvelopeTickCycles = kSecondCycles / 64;
 constexpr uint64_t kLengthTickCycles = kSecondCycles / 256;
-
-// The rate of the noise channel's LFSR clock at a divisor of 1 and no shift, in Hz.
-constexpr uint32_t kNoiseClock = 524288;
 
 // A model of the Game Boy's noise channel, enough to render what a driver plays on it: the LFSR, the envelope and the
 // length counter. It gives a point of output at a time.
@@ -109,19 +108,7 @@ public:
             }
         }
 
-        // The LFSR's clock is 524288 / r / 2^(s+1) Hz. An r of 0 counts as 0.5. Each point then moves the clock on by
-        // clock_step_ / ((r ? 2r : 1) << s) steps.
-        const int shift = settings_ >> 4;
-        const int ratio = settings_ & 7;
-        if (shift < 14)
-        {
-            clock_ += clock_step_;
-            const uint32_t den = uint32_t(ratio ? 2 * ratio : 1) << shift;
-            for (; clock_ >= den; clock_ -= den)
-            {
-                lfsr_ = NextLfsr(lfsr_, (settings_ & 8) != 0);
-            }
-        }
+        lfsr_ = AdvanceNoise(lfsr_, clock_, clock_step_, settings_);
 
         return out;
     }
@@ -416,7 +403,7 @@ sf2::Sample NoiseSequence(bool narrow, double level)
 
     s.loop_start = 0;
     s.loop_end = points;
-    AddLoopGuard(s);
+    sf2::UnrollLoop(s, 0, 0, 0, sf2::kLoopPadding);
 
     return s;
 }
@@ -549,11 +536,11 @@ int PsgSamples::Noise(Sf2File& file, const NoiseSound& sound)
         const size_t loop = out.data.size() >= 2 * frame_points ? out.data.size() - 2 * frame_points : 0;
         out.loop_start = uint32_t(loop);
         out.loop_end = uint32_t(out.data.size());
-        AddLoopGuard(out);
+        sf2::UnrollLoop(out, 0, 0, 0, sf2::kLoopPadding);
     }
     else
     {
-        out.data.insert(out.data.end(), kLoopGuard, int16_t(0));
+        out.data.insert(out.data.end(), sf2::kLoopPadding, int16_t(0));
     }
 
     file.samples.push_back(std::move(out));

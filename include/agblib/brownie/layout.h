@@ -78,7 +78,8 @@ std::map<int, SoundPlace> SoundPlaces(const Layout& layout, const DriverInfo& in
 
 // The ROM's bytes from its pieces and its fields. See the top of this file for where each region goes. Throws
 // std::invalid_argument for a piece of padding, a sequence piece without a sequence, a field that isn't in a run or
-// names a place that no piece has, and a ROM that would outgrow kLargestRom. Throws the exceptions of EncodeSequence.
+// names a place that no piece has, and a ROM that would outgrow kLargestRom. The last is an agb::NoRoom. Throws the
+// exceptions of EncodeSequence.
 std::vector<uint8_t> Join(Revision revision, std::span<const ntdlib::commands::Sequence> sequences,
                           std::span<const ntdlib::sar::Piece> pieces, std::span<const ntdlib::sar::Field> fields,
                           const FreeSpace& free);

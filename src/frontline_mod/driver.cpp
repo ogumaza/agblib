@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "agblib/agb/arm.h"
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 
@@ -21,8 +22,8 @@ namespace
 
 using agblib::agb::ArmPattern;
 using agblib::agb::Hex;
+using agblib::agb::InIwram;
 using agblib::agb::kIwramBase;
-using agblib::agb::kIwramSize;
 using agblib::agb::kRomBase;
 
 // The smallest parameter of the clip table's builder.
@@ -82,7 +83,7 @@ struct Game
 {
     const char* code;
     uint8_t version;
-    std::vector<GameCall> init;
+    std::vector<agb::GameStep> init;
     uint32_t start = 0;
     MixerSettings mixer;
     std::vector<GameModule> modules;
@@ -190,11 +191,6 @@ uint32_t PlayedRows(uint32_t rows)
     return rows == 0 ? 1 : rows;
 }
 
-bool InIwram(uint32_t address)
-{
-    return address >= kIwramBase && address < kIwramBase + kIwramSize;
-}
-
 // Finds the start-up code's words of the copy that covers `base`'s image: the source, the destination in IWRAM and
 // the end.
 bool FindCopy(const Rom& rom, uint32_t base, DriverInfo& info)
@@ -204,7 +200,8 @@ bool FindCopy(const Rom& rom, uint32_t base, DriverInfo& info)
         const uint32_t source = rom.U32(at);
         const uint32_t destination = rom.U32(at + 4);
         const uint32_t end = rom.U32(at + 8);
-        if (InIwram(destination) && InIwram(end) && end > destination && source == base + (destination - kIwramBase))
+        if (InIwram(destination, 1) && InIwram(end, 1) && end > destination &&
+            source == base + (destination - kIwramBase))
         {
             info.copy_start = destination;
             info.copy_end = end;
@@ -564,6 +561,11 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
     }
 
     return true;
+}
+
+std::vector<agb::GameStep> StartSteps(const DriverInfo& info, uint32_t module, uint32_t order, int32_t step)
+{
+    return {{.address = info.start, .values = {module, order, uint32_t(step)}, .song_values = 0b111}};
 }
 
 } // namespace agblib::frontline_mod

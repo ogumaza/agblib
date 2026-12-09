@@ -418,7 +418,7 @@ public:
         }
         if (size_ > kLargestRom)
         {
-            throw std::invalid_argument("a GBA ROM can't hold more than 32 MiB");
+            throw agb::NoRoom(agb::RoomKind::kRom, "a GBA ROM can't hold more than 32 MiB");
         }
 
         image_.resize(size_);
@@ -651,7 +651,8 @@ private:
     {
         if (!options_.filler)
         {
-            throw std::invalid_argument("the songs that outgrow their places don't fit in a GBA ROM's 32 MiB");
+            throw agb::NoRoom(agb::RoomKind::kRom,
+                              "the songs that outgrow their places don't fit in a GBA ROM's 32 MiB");
         }
 
         if (!filler_)
@@ -667,7 +668,8 @@ private:
         }
         if (run == filler_->size())
         {
-            throw std::invalid_argument(
+            throw agb::NoRoom(
+                agb::RoomKind::kRom,
                 "the songs that outgrow their places don't fit in a GBA ROM's 32 MiB or in its filler runs");
         }
 

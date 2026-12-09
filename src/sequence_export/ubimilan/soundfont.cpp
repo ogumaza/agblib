@@ -20,15 +20,12 @@
 namespace agblib::sequence_export::ubimilan
 {
 
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::KeyHz;
 using agblib::sequence_export::agb::KeyTuning;
 using agblib::sequence_export::agb::kInstant;
 using agblib::sequence_export::agb::kNoiseSequenceRate;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::Looped;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 using agblib::sequence_export::agb::NoiseSequence;
 using agblib::sequence_export::agb::PsgSamples;
 using agblib::sequence_export::agb::SettingCents;
@@ -115,8 +112,7 @@ public:
 
         if (Looped(s))
         {
-            LengthenLoop(s);
-            AddLoopGuard(s);
+            sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
         }
 
         file_.samples.push_back(s);
@@ -256,8 +252,8 @@ std::vector<std::string> InstrumentSet::Build(const Rom& rom, const DriverInfo& 
         }
 
         file.instruments.push_back(si);
-        file.presets.push_back(
-            MakePreset(name, uint16_t(PresetBank(kKitChannel)), uint16_t(program), int(file.instruments.size()) - 1));
+        file.presets.push_back(sf2::InstrumentPreset(name, uint16_t(PresetBank(kKitChannel)), uint16_t(program),
+                                                     uint16_t(file.instruments.size() - 1)));
     }
 
     // Each PSG instrument, first the squares, then the wave: a square of its duty or its wave at full volume, over all
@@ -280,8 +276,8 @@ std::vector<std::string> InstrumentSet::Build(const Rom& rom, const DriverInfo& 
         }
 
         file.instruments.push_back(si);
-        file.presets.push_back(
-            MakePreset(name, uint16_t(PresetBank(channel)), uint16_t(program), int(file.instruments.size()) - 1));
+        file.presets.push_back(sf2::InstrumentPreset(name, uint16_t(PresetBank(channel)), uint16_t(program),
+                                                     uint16_t(file.instruments.size() - 1)));
     };
 
     KeyTuning square_tuning;
@@ -335,8 +331,8 @@ std::vector<std::string> InstrumentSet::Build(const Rom& rom, const DriverInfo& 
         }
 
         file.instruments.push_back(si);
-        file.presets.push_back(
-            MakePreset(name, uint16_t(kNoiseBank), uint16_t(program), int(file.instruments.size()) - 1));
+        file.presets.push_back(sf2::InstrumentPreset(name, uint16_t(kNoiseBank), uint16_t(program),
+                                                     uint16_t(file.instruments.size() - 1)));
     }
 
     return warnings;

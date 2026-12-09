@@ -21,9 +21,6 @@ namespace
 // The cycles of a run to one address. The games' starts take about a tenth of it.
 constexpr uint64_t kRunCycles = 100'000'000;
 
-// No instruction's address.
-constexpr uint32_t kNoStop = 0xFFFFFFFF;
-
 } // namespace
 
 void StartAt(agb::System& gba, uint32_t entry)
@@ -36,7 +33,7 @@ void RunTo(agb::System& gba, uint32_t address)
 {
     gba.Cpu().SetStopAddress(address);
     const ntdlib::arm::StopReason reason = gba.Cpu().Run(kRunCycles);
-    gba.Cpu().SetStopAddress(kNoStop);
+    gba.Cpu().SetStopAddress(ntdlib::arm::kNoStopAddress);
 
     if (reason != ntdlib::arm::StopReason::kStopAddress)
     {

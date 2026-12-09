@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 
 namespace agblib::frontline_mod
@@ -114,13 +115,6 @@ struct Song
     bool unanchored = false;
 };
 
-// A routine of the game's code that the game calls to set up the driver, with its arguments.
-struct GameCall
-{
-    uint32_t routine = 0; // Thumb with bit 0 set
-    std::vector<uint32_t> arguments;
-};
-
 // The mixer's settings that the game's init passes.
 struct MixerSettings
 {
@@ -165,7 +159,7 @@ struct DriverInfo
     uint8_t game_version = 0;
 
     // The game's code: its set-up of the driver, the start of a module at an order, and the timer's period.
-    std::vector<GameCall> init;
+    std::vector<agb::GameStep> init; // calls of Thumb routines
     uint32_t start = 0; // Thumb: r0 = the module's header, r1 = the order, r2 = the fade's step
     uint32_t timer_cycles = 924;
     MixerSettings mixer_settings;
@@ -192,5 +186,9 @@ bool ReadModule(const Rom& rom, uint32_t address, Module& module);
 // Returns the order of the jump that ends the part of `module` that a song starting at `order` plays, and sets
 // `target` to the jump's order. Returns -1 if no jump ends it.
 int FindJump(const Rom& rom, const Module& module, uint32_t order, uint32_t& target);
+
+// Returns the game's start of the module whose header is at `module` at order `order`, with the fade step `step`: one
+// call of DriverInfo::start. All three values are the song's (GameStep::song_values).
+std::vector<agb::GameStep> StartSteps(const DriverInfo& info, uint32_t module, uint32_t order, int32_t step);
 
 } // namespace agblib::frontline_mod

@@ -12,9 +12,8 @@
 #pragma once
 
 #include <cstdint>
-#include <span>
-#include <vector>
 
+#include "agblib/agb/fifo_game_driver.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 #include "agblib/engine_software/driver.h"
@@ -22,36 +21,24 @@
 namespace agblib::engine_software
 {
 
-class GameDriver
+class GameDriver : public agb::FifoGameDriver
 {
 public:
     // Loads the cartridge and makes the game's set-up. Throws std::runtime_error when a routine fails.
     GameDriver(const Rom& rom, const DriverInfo& info);
-    GameDriver(const GameDriver&) = delete;
-    GameDriver& operator=(const GameDriver&) = delete;
 
     // Starts song `song` of `info.songs` as the game does. `first_music` says whether the start is the game's first
     // music since power-on. A later start makes the steps marked GameStep::later_start.
     void Start(int song, bool first_music = true);
 
-    // Runs one frame: the routine of the vertical count, then the vertical blank's. The frame's bytes are those of the
-    // buffer that the swap gives the sound DMA.
+    // Runs one frame: the routine of the vertical count, then the vertical blank's. The frame's bytes, for FIFO A, are
+    // those of the buffer that the swap gives the sound DMA.
     void Frame();
-
-    // The bytes that the last frame's mix wrote for FIFO A.
-    const std::vector<int8_t>& Output() const;
-
-    agb::System& Gba();
 
 private:
     const DriverInfo& info_;
-    agb::System system_;
-    std::vector<int8_t> output_;
     uint32_t start_buffer_ = 0; // where the start's routine of the vertical count mixed, or 0
 };
-
-// Makes each of `steps` on `system`, in order. A first music skips the steps marked GameStep::later_start.
-void RunSteps(agb::System& system, std::span<const GameStep> steps, bool first_music = true);
 
 // Makes the game's set-up of the manager and the driver on `system` (SetUpSteps()), with the manager's object at
 // `info.build.manager.object`.

@@ -28,7 +28,6 @@ namespace sf2 = seqlib::sf2;
 using agblib::agb::FrameSeconds;
 using agblib::alphadream::kRootKey;
 using agblib::alphadream::SampleHeader;
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
 using agblib::sequence_export::agb::AddTuning;
 using agblib::sequence_export::agb::BankProgram;
@@ -37,10 +36,9 @@ using agblib::sequence_export::agb::FadeSeconds;
 using agblib::sequence_export::agb::kInstant;
 using agblib::sequence_export::agb::kMiddleC;
 using agblib::sequence_export::agb::kNoiseSequenceRate;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::Looped;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
+using agblib::sequence_export::agb::NoiseClock;
 using agblib::sequence_export::agb::NoiseSequence;
 using agblib::sequence_export::agb::NumberedPreset;
 using agblib::sequence_export::agb::SampleZone;
@@ -97,8 +95,7 @@ public:
         {
             s.loop_start = h.loop_start;
             s.loop_end = h.end;
-            LengthenLoop(s);
-            AddLoopGuard(s);
+            sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
         }
 
         file_.samples.push_back(s);
@@ -180,8 +177,7 @@ private:
         s.original_key = 60;
         s.loop_start = 0;
         s.loop_end = uint32_t(cycle.size());
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     const Rom& rom_;
@@ -194,13 +190,10 @@ private:
 };
 
 // Returns the cents by which the noise's sequence at kNoiseSequenceRate has to be raised to step at the clock that
-// NR43 sets: 524288 Hz over its divisor (a half for 0) and over 2 to the power of one more than its shift.
+// NR43 sets.
 int NoiseCents(uint8_t control)
 {
-    const int divisor = control & 7;
-    const int shift = control >> 4;
-    const double clock = 524288.0 / (divisor ? divisor : 0.5) / std::pow(2.0, shift + 1);
-    return int(std::lround(1200 * std::log2(clock / kNoiseSequenceRate)));
+    return int(std::lround(1200 * std::log2(NoiseClock(control) / kNoiseSequenceRate)));
 }
 
 // The volume envelope of a sample's region (the mixer at 0x0819A2F0). The level starts at the attack's step and rises
@@ -296,8 +289,8 @@ std::vector<std::string> InstrumentSet::Build(const Rom& rom, const DriverInfo& 
 
         file.instruments.push_back(si);
         const BankProgram preset = NumberedPreset(PresetNumber(kind, which.second));
-        file.presets.push_back(
-            MakePreset(name, uint16_t(preset.bank), uint16_t(preset.program), int(file.instruments.size()) - 1));
+        file.presets.push_back(sf2::InstrumentPreset(name, uint16_t(preset.bank), uint16_t(preset.program),
+                                                     uint16_t(file.instruments.size() - 1)));
     }
 
     return warnings;

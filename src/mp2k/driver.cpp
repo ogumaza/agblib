@@ -15,6 +15,7 @@
 #include "xsflib/bytes.h"
 
 #include "agblib/agb/rom.h"
+#include "agblib/agb/system.h"
 #include "agblib/agb/thumb.h"
 #include "agblib/mp2k/song.h"
 
@@ -23,6 +24,7 @@ namespace agblib::mp2k
 using agblib::agb::BlTarget;
 using agblib::agb::FindThumb;
 using agblib::agb::Hex;
+using agblib::agb::IsThumbBl;
 using agblib::agb::IsThumbLiteralLoad;
 using agblib::agb::kRomBase;
 using agblib::agb::MatchesThumb;
@@ -147,18 +149,6 @@ constexpr uint32_t kInitReach = 0x200;
 // The Thumb instruction mov r8, r0.
 constexpr uint16_t kMovR8R0 = 0x4680;
 
-// Returns true if a Thumb BL instruction starts at `at`.
-bool IsBl(const Rom& rom, uint32_t at)
-{
-    return (rom.U16(at) & 0xF800) == 0xF000 && (rom.U16(at + 2) & 0xF800) == 0xF800;
-}
-
-// Returns true if `address` is in the GBA's work RAM, where the driver keeps its music players.
-bool InRam(uint32_t address)
-{
-    return (address >= 0x02000000 && address < 0x02040000) || (address >= 0x03000000 && address < 0x03008000);
-}
-
 // Finds the routine that starts a song, and reads the addresses of the music player table and the song table from its
 // literal pool. A copy of the routine whose pool doesn't contain the tables, such as an unused one whose pool is
 // zeroed, is passed over. Returns false if there's none.
@@ -176,7 +166,7 @@ bool FindSongStart(const Rom& rom, DriverInfo& info)
 
     for (uint32_t at : hits)
     {
-        if (!rom.Contains(at, kSongStartSize) || !IsBl(rom, at + kSongStartBl) ||
+        if (!rom.Contains(at, kSongStartSize) || !IsThumbBl(rom, at + kSongStartBl) ||
             rom.U16(at + kSongStartBl + 4) != 0xBC01)
         {
             continue;
@@ -227,7 +217,7 @@ uint32_t FindSoundMode(const Rom& rom, uint32_t player_table)
         uint32_t mode = 0;
         for (uint32_t at = pool > kRomBase + kInitReach ? pool - kInitReach : kRomBase; at + 6 <= pool; at += 2)
         {
-            if ((rom.U16(at) >> 8) == 0x48 && (IsBl(rom, at + 2) || rom.U16(at + 2) == kMovR8R0) &&
+            if ((rom.U16(at) >> 8) == 0x48 && (IsThumbBl(rom, at + 2) || rom.U16(at + 2) == kMovR8R0) &&
                 IsSoundMode(ThumbLiteral(rom, at)))
             {
                 mode = ThumbLiteral(rom, at);
@@ -349,7 +339,7 @@ std::vector<uint32_t> FindGameSoundModes(const Rom& rom, uint32_t init_mode)
     uint32_t sound_mode = 0;
     for (uint32_t at = kRomBase; at + 6 <= rom.End() && !init_call; at += 2)
     {
-        if ((rom.U16(at) >> 8) == 0x48 && IsBl(rom, at + 2) && rom.Contains(ThumbLiteralAddress(rom, at), 4) &&
+        if ((rom.U16(at) >> 8) == 0x48 && IsThumbBl(rom, at + 2) && rom.Contains(ThumbLiteralAddress(rom, at), 4) &&
             ThumbLiteral(rom, at) == init_mode)
         {
             init_call = at;
@@ -364,7 +354,7 @@ std::vector<uint32_t> FindGameSoundModes(const Rom& rom, uint32_t init_mode)
 
     for (uint32_t at = kRomBase; at + 4 <= rom.End(); at += 2)
     {
-        if (!IsBl(rom, at))
+        if (!IsThumbBl(rom, at))
         {
             continue;
         }
@@ -383,7 +373,7 @@ std::vector<uint32_t> FindGameSoundModes(const Rom& rom, uint32_t init_mode)
             const uint16_t code = rom.U16(next);
             uint64_t mode = 0;
             uint32_t length = 0;
-            if ((code >> 8) == 0x48 && next + 6 <= rom.End() && IsBl(rom, next + 2) &&
+            if ((code >> 8) == 0x48 && next + 6 <= rom.End() && IsThumbBl(rom, next + 2) &&
                 BlTarget(rom, next + 2) == sound_mode)
             {
                 const uint32_t literal = ThumbLiteralAddress(rom, next);
@@ -396,12 +386,13 @@ std::vector<uint32_t> FindGameSoundModes(const Rom& rom, uint32_t init_mode)
                 length = 6;
             }
             else if ((code >> 8) == 0x20 && next + 8 <= rom.End() && IsShiftOfR0(rom.U16(next + 2)) &&
-                     IsBl(rom, next + 4) && BlTarget(rom, next + 4) == sound_mode)
+                     IsThumbBl(rom, next + 4) && BlTarget(rom, next + 4) == sound_mode)
             {
                 mode = uint64_t(code & 0xFFu) << (rom.U16(next + 2) >> 6);
                 length = 8;
             }
-            else if (modes.empty() && calls < kCallsBeforeMode && IsBl(rom, next) && BlTarget(rom, next) != sound_mode)
+            else if (modes.empty() && calls < kCallsBeforeMode && IsThumbBl(rom, next) &&
+                     BlTarget(rom, next) != sound_mode)
             {
                 calls++;
                 next += 4;
@@ -525,7 +516,7 @@ void ReadPlayers(const Rom& rom, DriverInfo& info)
         const bool unused = rom.U32(at) == 0 && rom.U32(at + 4) == 0 && rom.U32(at + 8) == 0;
         if (!unused)
         {
-            if (!InRam(rom.U32(at)) || !InRam(rom.U32(at + 4)) || rom.U8(at + 8) == 0)
+            if (!agb::InWorkRam(rom.U32(at), 1) || !agb::InWorkRam(rom.U32(at + 4), 1) || rom.U8(at + 8) == 0)
             {
                 break;
             }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -16,8 +17,10 @@
 #include "ntdlib/sar/layout.h"
 #include "seqlib/testing/check.h"
 #include "xsflib/testing/check.h"
+#include "xsflib/testing/kind_of.h"
 
 #include "agb_test_util.h"
+#include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
 #include "agblib/testing/ubimilan_image.h"
 #include "agblib/ubimilan/commands.h"
@@ -30,6 +33,7 @@ namespace
 
 namespace ubimilan = agblib::ubimilan;
 using agblib::agb::kRomBase;
+using agblib::agb::NoRoom;
 using agblib::agb::Rom;
 using agblib::testing::agb_tests::RomOf;
 using agblib::testing::ubimilan_image::kBank;
@@ -39,6 +43,7 @@ using ntdlib::commands::Kind;
 using seqlib::testing::Throws;
 using ubimilan::DriverInfo;
 using ubimilan::Layout;
+using xsflib::testing::KindOf;
 
 DriverInfo Detect(const Rom& rom)
 {
@@ -516,13 +521,13 @@ void TestRefusals()
     // A ROM past 32 MiB.
     bad = layout;
     bad.pieces.push_back(std::vector<uint8_t>(ubimilan::kLargestRom, 0));
-    XSFLIB_CHECK(Throws<std::invalid_argument>([&] { ubimilan::Join(bad); }));
+    XSFLIB_CHECK(KindOf<NoRoom>([&] { ubimilan::Join(bad); }) == agblib::agb::RoomKind::kRom);
 
     // Sequences that don't fit in 32 MiB.
     bad = layout;
     bad.free.start = ubimilan::kLargestRom - 4;
     Grow(bad.sequences[0], 4);
-    XSFLIB_CHECK(Throws<std::invalid_argument>([&] { ubimilan::Join(bad); }));
+    XSFLIB_CHECK(KindOf<NoRoom>([&] { ubimilan::Join(bad); }) == agblib::agb::RoomKind::kRom);
 
     // An item that the driver doesn't have.
     bad = layout;

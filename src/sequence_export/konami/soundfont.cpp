@@ -11,25 +11,27 @@
 #include <utility>
 #include <vector>
 
+#include "agblib/agb/noise.h"
 #include "agblib/agb/rom.h"
 #include "agblib/konami/driver.h"
 #include "agblib/konami/pitch.h"
 #include "agblib/konami/seqformat.h"
 #include "agblib/sequence_export/agb/psg.h"
+#include "agblib/sequence_export/agb/psg_cycles.h"
 #include "agblib/sequence_export/agb/sf2.h"
 
 namespace agblib::sequence_export::konami
 {
 
+using agblib::agb::kNoiseClock;
+using agblib::agb::NoiseClockRuns;
+using agblib::agb::NoiseDivisor;
 using agblib::konami::kC2;
 using agblib::konami::NearestKey;
 using agblib::konami::Revision;
 using agblib::konami::SampleInfo;
-using agblib::sequence_export::agb::AddLoopGuard;
-using agblib::sequence_export::agb::kLoopGuard;
+using agblib::sequence_export::agb::AppendNoise;
 using agblib::sequence_export::agb::kPsgLevelPerVolume;
-using agblib::sequence_export::agb::LengthenLoop;
-using agblib::sequence_export::agb::NextLfsr;
 using agblib::sequence_export::agb::SetCycle;
 using agblib::sequence_export::agb::SettingCents;
 using agblib::sequence_export::agb::SquareCycle;
@@ -37,6 +39,9 @@ using agblib::sequence_export::agb::SquareHz;
 using agblib::sequence_export::agb::SquareName;
 namespace
 {
+
+// The rate of a noise sample: the GBA's default output rate. The hardware point-samples the LFSR at it.
+constexpr uint32_t kNoisePointRate = 32768;
 
 // The notes of the driver's PSG frequency table, C2 to B8, and its entries for each note: one every 1/32 semitone.
 constexpr int kTableNotes = 84;
@@ -159,7 +164,7 @@ int SoundfontBuilder::DsSample(int index)
     out.original_key = uint8_t(DsRootKey(index));
 
     const std::vector<int8_t> pcm = SamplePcm(rom_, s);
-    out.data.reserve(pcm.size() + kLoopGuard);
+    out.data.reserve(pcm.size() + sf2::kLoopPadding);
     for (int8_t v : pcm)
     {
         out.data.push_back(int16_t(v * 256));
@@ -169,8 +174,7 @@ int SoundfontBuilder::DsSample(int index)
     {
         out.loop_start = uint32_t(s.loop_start);
         out.loop_end = uint32_t(s.length);
-        LengthenLoop(out);
-        AddLoopGuard(out);
+        sf2::UnrollLoop(out, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     file_.samples.push_back(std::move(out));
@@ -405,52 +409,40 @@ int SoundfontBuilder::NoiseSample(uint16_t setting)
     char name[32];
     std::snprintf(name, sizeof name, "Noise %02X", unsigned(nr43));
     out.name = name;
-    out.sample_rate = 32768; // the GBA's default output rate: the hardware point-samples the LFSR
+    out.sample_rate = kNoisePointRate;
     out.original_key = 60;
 
-    const int shift = nr43 >> 4, ratio = nr43 & 7;
-    const bool narrow = nr43 & 8;
-    if (shift >= 14)
+    const auto byte = uint8_t(nr43);
+    if (!NoiseClockRuns(byte))
     {
         out.data.assign(64, 0); // no clock: silence
     }
     else
     {
-        // The LFSR clock is 524288 / r / 2^(s+1) Hz (r = 0 counts as 0.5). Each 32768 Hz output point therefore
-        // advances it by exactly 16 / den steps.
-        const uint64_t den = uint64_t(ratio ? 2 * ratio : 1) << shift;
-        const uint64_t period = narrow ? 127 : 32767;
+        // Each output point moves the LFSR's clock on by kNoiseClock / kNoisePointRate = 16 steps at a divisor of 1.
+        const uint32_t step = kNoiseClock / kNoisePointRate;
+        const uint64_t divisor = NoiseDivisor(byte);
+        const uint64_t period = (nr43 & 8) ? 127 : 32767;
 
         // Long enough for the point-sampled sequence to repeat seamlessly, up to 65536 points. The slowest noise
         // settings would require more, and loop with a seam.
-        uint64_t length = period * den / std::gcd<uint64_t>(den, 16);
+        uint64_t length = period * divisor / std::gcd<uint64_t>(divisor, step);
         if (length > 65536)
         {
             length = 65536;
         }
 
-        uint32_t lfsr = 0x7FFF;
-        uint64_t done = 0;
-        for (uint64_t k = 0; k < length; k++)
-        {
-            const uint64_t target = k * 16 / den;
-            for (; done < target; done++)
-            {
-                lfsr = NextLfsr(lfsr, narrow);
-            }
-
-            out.data.push_back((lfsr & 1) ? -32767 : 32767);
-        }
+        AppendNoise(out, byte, uint32_t(length), step, 1.0);
     }
 
     // Loop the whole sequence, wrapped in copies of its ends as lead-in and lead-out.
     const size_t n = out.data.size();
-    std::vector<int16_t> wrapped(out.data.end() - kLoopGuard, out.data.end());
+    std::vector<int16_t> wrapped(out.data.end() - sf2::kLoopPadding, out.data.end());
     wrapped.insert(wrapped.end(), out.data.begin(), out.data.end());
     out.data = std::move(wrapped);
-    out.loop_start = kLoopGuard;
-    out.loop_end = uint32_t(kLoopGuard + n);
-    AddLoopGuard(out);
+    out.loop_start = sf2::kLoopPadding;
+    out.loop_end = uint32_t(sf2::kLoopPadding + n);
+    sf2::UnrollLoop(out, 0, 0, 0, sf2::kLoopPadding);
 
     file_.samples.push_back(std::move(out));
     return cache_[key] = int(file_.samples.size()) - 1;

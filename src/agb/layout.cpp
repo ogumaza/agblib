@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ntdlib/rounding.h"
+#include "xsflib/bytes.h"
 
 namespace agblib::agb
 {
@@ -274,7 +275,7 @@ JoinedRom::JoinedRom(std::span<const ntdlib::sar::Piece> pieces, std::size_t seq
     const uint64_t size = starts_.empty() ? 0 : starts_.back() + PieceSize(pieces.back());
     if (size > kLargestRom)
     {
-        throw std::invalid_argument("a GBA ROM can't hold more than 32 MiB");
+        throw NoRoom(RoomKind::kRom, "a GBA ROM can't hold more than 32 MiB");
     }
     if (rules.run_first && !pieces.empty() && !std::holds_alternative<std::vector<uint8_t>>(pieces.front()))
     {
@@ -359,11 +360,11 @@ JoinedRom::JoinedRom(std::span<const ntdlib::sar::Piece> pieces, std::size_t seq
             }
             else if (!rules.filler)
             {
-                throw std::invalid_argument(outgrowing + " a GBA ROM's 32 MiB");
+                throw NoRoom(RoomKind::kRom, outgrowing + " a GBA ROM's 32 MiB");
             }
             else if (!take_from(filler, bytes, floors[p], at))
             {
-                throw std::invalid_argument(outgrowing + " a GBA ROM's 32 MiB or in its filler runs");
+                throw NoRoom(RoomKind::kRom, outgrowing + " a GBA ROM's 32 MiB or in its filler runs");
             }
         }
 
@@ -426,7 +427,7 @@ std::optional<ntdlib::sar::Place> RunPlaceOf(std::span<const ntdlib::sar::Piece>
     {
         const auto* bytes = std::get_if<std::vector<uint8_t>>(&pieces[p]);
         const uint32_t size = bytes ? uint32_t(bytes->size()) : std::get<ntdlib::sar::SequencePiece>(pieces[p]).room;
-        if (bytes && address >= start && address - start < size)
+        if (bytes && xsflib::Holds(size, start, address, 1))
         {
             return ntdlib::sar::Place{p, address - start};
         }

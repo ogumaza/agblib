@@ -85,7 +85,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 
 ## Building
 
-agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 9.2 or later. ntdlib is a Git submodule at
+agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 10.0 or later. ntdlib is a Git submodule at
 `externals/ntdlib`. Clone with `git clone --recurse-submodules`, or run `git submodule update --init --recursive` in an
 existing clone. The ntdlib submodule contains xsflib as a submodule, and xsflib contains seqlib.
 
@@ -136,7 +136,7 @@ From installed copies (`cmake --install build` after configuring each library wi
 xsflib and ntdlib installed first:
 
 ```cmake
-find_package(agblib 2.0 REQUIRED)
+find_package(agblib 3.0 REQUIRED)
 target_link_libraries(my_program PRIVATE agblib::mp2k_player)
 ```
 

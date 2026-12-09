@@ -175,8 +175,7 @@ sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t
     {
         s.loop_start = loop_start;
         s.loop_end = count;
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     if (s.data.empty())

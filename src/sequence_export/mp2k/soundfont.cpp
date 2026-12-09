@@ -46,7 +46,6 @@ using agblib::mp2k::SplitVoice;
 using agblib::mp2k::SynthStep;
 using agblib::mp2k::Voice;
 using agblib::mp2k::Wave;
-using agblib::sequence_export::agb::AddLoopGuard;
 using agblib::sequence_export::agb::AddressName;
 using agblib::sequence_export::agb::AddTuning;
 using agblib::sequence_export::agb::AddVolumeEnvelope;
@@ -58,11 +57,10 @@ using agblib::sequence_export::agb::kInstant;
 using agblib::sequence_export::agb::kMiddleC;
 using agblib::sequence_export::agb::kNoiseSequenceRate;
 using agblib::sequence_export::agb::kSilent;
-using agblib::sequence_export::agb::LengthenLoop;
 using agblib::sequence_export::agb::LinearSidesPan;
 using agblib::sequence_export::agb::Looped;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
+using agblib::sequence_export::agb::NoiseClock;
 using agblib::sequence_export::agb::NoiseSequence;
 using agblib::sequence_export::agb::PresetInstrument;
 using agblib::sequence_export::agb::SetCycle;
@@ -158,15 +156,6 @@ int StraightFadeTime(double seconds)
 double SquareFrequency(int key)
 {
     return SquareHz(int(KeyToPsgFrequency(1, key, 0)));
-}
-
-// Returns the rate in Hz of the noise generator's steps at a noise setting: 524288 Hz divided by the ratio (0 counts as
-// 0.5) and by 2 to the power of the shift + 1.
-double NoiseClock(uint32_t setting)
-{
-    const uint32_t ratio = setting & 7;
-    const uint32_t shift = setting >> 4;
-    return 524288.0 / (ratio ? double(ratio) : 0.5) / double(uint32_t(2) << shift);
 }
 
 // A part of a zone: its keys, and its tuning in cents from the sample at its root key. A part that plays one pitch
@@ -587,8 +576,8 @@ bool SoundfontBuilder::AddPreset(int bank, int program, int instrument)
         }
     }
 
-    file_.presets.push_back(
-        MakePreset("Program " + std::to_string(program), uint16_t(bank), uint16_t(program), instrument));
+    file_.presets.push_back(sf2::InstrumentPreset("Program " + std::to_string(program), uint16_t(bank),
+                                                  uint16_t(program), uint16_t(instrument)));
 
     return true;
 }
@@ -771,8 +760,7 @@ int SoundfontBuilder::DirectSample(uint32_t address)
     {
         s.loop_start = wave.loop_start;
         s.loop_end = wave.size;
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     return AddSample(file_, samples_, key, std::move(s));
@@ -911,7 +899,7 @@ int SoundfontBuilder::SynthSample(const Voice& voice, int key)
     s.data = RenderSynth(rom_, info_, synth, wave.Data(), frequency, loop_end);
     s.loop_start = loop_start;
     s.loop_end = loop_end;
-    AddLoopGuard(s);
+    sf2::UnrollLoop(s, 0, 0, 0, sf2::kLoopPadding);
     s.sample_rate = uint32_t(info_.mix_rate);
     s.original_key = uint8_t(key);
 
@@ -968,7 +956,7 @@ bool SoundfontBuilder::AddZone(sf2::Instrument& instrument, const Voice& voice, 
                 last++;
             }
 
-            parts.push_back({key, last, 1200.0 * std::log2(NoiseClock(setting) / kNoiseSequenceRate), true});
+            parts.push_back({key, last, 1200.0 * std::log2(NoiseClock(uint8_t(setting)) / kNoiseSequenceRate), true});
             key = last + 1;
         }
     }

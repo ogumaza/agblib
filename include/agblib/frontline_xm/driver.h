@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 
 namespace agblib::frontline_xm
@@ -178,5 +179,17 @@ uint32_t StepOf(const Rom& rom, const DriverInfo& info, uint32_t period);
 // Reads the header at `address`. Returns false unless every order of the module's list names a pattern whose cells
 // read to its last row.
 bool ReadModule(const Rom& rom, uint32_t address, Module& module);
+
+// Returns the game's set-up of the player: the sound init, the start of the output and the vertical blank's routine.
+// The set-up leaves the output stopped. The game starts it after it starts a song, and the next vertical blank sets the
+// samples a frame for the rate. Here that happens once before any song. Each song therefore starts with the frames of
+// the rate as the songs after the game's first do. The game's first song, the title at boot, mixes its first frame at
+// the player's initial count instead, 224 samples.
+std::vector<agb::GameStep> SetUpSteps(const DriverInfo& info);
+
+// Returns the game's start of song `song` of `info.songs`: the load of the module, the play of the list, the music's
+// switch, the master volume and the start of the output. The module, the list, the last order and the volume are the
+// song's values (GameStep::song_values).
+std::vector<agb::GameStep> StartSteps(const DriverInfo& info, int song);
 
 } // namespace agblib::frontline_xm

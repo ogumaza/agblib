@@ -22,14 +22,16 @@ namespace agblib::sequence_export::webfoot
 {
 
 using agblib::agb::LoopStart;
+using agblib::sequence_export::agb::AddModuleStep;
+using agblib::sequence_export::agb::FinishModuleSimulation;
+using agblib::sequence_export::agb::kModuleFullLevel;
 using agblib::sequence_export::agb::kModuleMaxSeconds;
 using agblib::sequence_export::agb::MissingSongReport;
 using agblib::sequence_export::agb::MissingSongWarning;
 using agblib::sequence_export::agb::ModuleRecorder;
 using agblib::sequence_export::agb::ModuleSimulation;
+using agblib::sequence_export::agb::ModuleVoice;
 using agblib::sequence_export::agb::RunModuleConversion;
-using agblib::sequence_export::agb::Sounding;
-using agblib::sequence_export::agb::TrimVoices;
 using agblib::webfoot::kChannels;
 using agblib::webfoot::kFractionBits;
 using agblib::webfoot::kSampleSize;
@@ -46,21 +48,10 @@ namespace
 {
 
 // A side's level at which a SoundFont sample plays at full scale: a FIFO plays a point times the side's level over 64.
-// The MIDI writer's levels have full scale at 128.
 constexpr double kFullSideLevel = 64;
-constexpr double kFullLevel = 128;
 
-// A voice after a tick.
-struct VoiceState
-{
-    bool playing = false;
-    uint32_t starts = 0; // the voice's count of the starts of its sample
-    PlayedSample sample; // with the point that the voice plays as its offset
-    int number = 0;      // the sample's number in its table, from 0
-    double rate = 0;     // Hz
-    double left = 0;     // where kFullLevel is full scale
-    double right = 0;
-};
+// A voice after a tick. Its number is the sample's in its table, from 0.
+using VoiceState = ModuleVoice<PlayedSample>;
 
 using Simulation = ModuleSimulation<VoiceState>;
 
@@ -94,8 +85,8 @@ VoiceState VoiceOf(const Rom& rom, const Player& player, int c)
     s.sample.rate = uint32_t(std::lround(PlayedRate(entry.rate, mixer)));
     s.number = int((v.sample - player.Header().samples) / kSampleSize);
     s.rate = double(v.speed) * mixer.Rate() / double(1u << kFractionBits);
-    s.left = std::min(v.left * kFullLevel / kFullSideLevel, kFullLevel);
-    s.right = std::min(v.right * kFullLevel / kFullSideLevel, kFullLevel);
+    s.left = std::min(v.left * kModuleFullLevel / kFullSideLevel, kModuleFullLevel);
+    s.right = std::min(v.right * kModuleFullLevel / kFullSideLevel, kModuleFullLevel);
 
     return s;
 }
@@ -126,6 +117,10 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
     sim.rate = player.MixerRules().Rate();
 
     ModuleRecorder recorder(sim, loops, start_pass);
+    const auto voice_of = [&](uint32_t c)
+    {
+        return VoiceOf(rom, player, int(c));
+    };
     const auto record = [&](bool row)
     {
         if (recorder.Full())
@@ -144,14 +139,7 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
             return;
         }
 
-        bool sounds = false;
-        for (int c = 0; c < kChannels; c++)
-        {
-            sim.voices.push_back(VoiceOf(rom, player, c));
-            sounds = sounds || Sounding(sim.voices.back());
-        }
-
-        recorder.AddStep(player.Elapsed(), sounds);
+        AddModuleStep(sim, recorder, player.Elapsed(), voice_of);
     };
     player.OnStep(record);
 
@@ -161,21 +149,10 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
         player.Mix(table->mix_samples, nullptr);
     }
 
+    // A row lasts until the next starts (FinishModuleSimulation). A row at speed 0 lasts 256 ticks. Its length from the
+    // player leaves those ticks out.
     sim.warnings = player.Warnings();
-    if (sim.rows.empty())
-    {
-        return sim;
-    }
-
-    recorder.Finish(player.Playing(), "found no loop within an hour, so the song is cut off there");
-    TrimVoices(sim);
-
-    // A row lasts until the next starts. A row at speed 0 lasts 256 ticks. Its length from the player leaves those
-    // ticks out.
-    for (size_t r = 0; r + 1 < sim.rows.size(); r++)
-    {
-        sim.rows[r].samples = uint32_t(sim.steps[sim.rows[r + 1].step].time - sim.steps[sim.rows[r].step].time);
-    }
+    FinishModuleSimulation(sim, recorder, player.Playing(), 0);
 
     return sim;
 }

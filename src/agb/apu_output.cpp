@@ -56,18 +56,12 @@ void Apu::Advance(Psg& psg, uint32_t cycles)
     }
 
     const uint8_t nr43 = psg.registers[kNr43];
-    if (psg.noise.on && (nr43 >> 4) < kNoiseShifts)
+    if (psg.noise.on && NoiseClockRuns(nr43))
     {
         const uint32_t steps = Count(psg.noise.countdown, NoisePeriod(nr43), cycles);
-        const uint16_t taps = (nr43 & 8) ? 0x60 : 0x6000;
         for (uint32_t k = 0; k < steps; ++k)
         {
-            psg.noise.carry = (psg.noise.lfsr & 1) != 0;
-            psg.noise.lfsr = uint16_t(psg.noise.lfsr >> 1);
-            if (psg.noise.carry)
-            {
-                psg.noise.lfsr ^= taps;
-            }
+            psg.noise.lfsr = StepNoise(psg.noise.lfsr, nr43, psg.noise.carry);
         }
     }
 }

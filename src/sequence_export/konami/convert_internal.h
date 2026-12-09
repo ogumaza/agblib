@@ -79,7 +79,6 @@ using agblib::sequence_export::agb::LevelLawOf;
 using agblib::sequence_export::agb::LevelsToControllers;
 using agblib::sequence_export::agb::LevelTally;
 using agblib::sequence_export::agb::MakeInstrument;
-using agblib::sequence_export::agb::MakePreset;
 using agblib::sequence_export::agb::MidiFile;
 using agblib::sequence_export::agb::MidiTrack;
 using agblib::sequence_export::agb::QuarterTick;

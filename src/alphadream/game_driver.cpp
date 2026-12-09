@@ -9,6 +9,7 @@
 
 #include "agblib/agb/gba.h"
 #include "agblib/agb/sound_registers.h"
+#include "agblib/agb/system.h"
 #include "agblib/agb/thumb.h"
 #include "step_routine.h"
 
@@ -41,11 +42,6 @@ constexpr uint32_t kBufferBBytes = 2 * kFrameSamples;
 constexpr uint32_t kRegDma1Control = 0x040000C6;
 constexpr uint32_t kDmaEnable = 0x8000;
 
-bool InRam(uint32_t address, uint32_t base, uint32_t size)
-{
-    return address >= base && address < base + size;
-}
-
 // The literal that `ldr rX, [pc, #imm]` at `at` loads, or 0 when no such load is there or the literal is outside
 // IWRAM, and outside EWRAM too unless `ewram`.
 uint32_t RamLiteral(const Rom& rom, uint32_t at, bool ewram = false)
@@ -56,8 +52,7 @@ uint32_t RamLiteral(const Rom& rom, uint32_t at, bool ewram = false)
     }
 
     const uint32_t value = agb::ThumbLiteral(rom, at);
-    const bool in_ram =
-        InRam(value, agb::kIwramBase, agb::kIwramSize) || (ewram && InRam(value, agb::kEwramBase, agb::kEwramSize));
+    const bool in_ram = ewram ? agb::InWorkRam(value, 1) : agb::InIwram(value, 1);
 
     return in_ram ? value : 0;
 }
@@ -73,7 +68,7 @@ uint32_t StateLoad(const Rom& rom, uint32_t at)
 
     const uint32_t value = agb::ThumbLiteral(rom, at);
 
-    return InRam(value, agb::kEwramBase, agb::kEwramSize) ? value : 0;
+    return agb::InEwram(value, 1) ? value : 0;
 }
 
 // Finds the game's call of the init beside a call of the setup: after it in A88E and A84J, and before it in B85A.

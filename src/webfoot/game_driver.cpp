@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "ntdlib/arm/cpu.h"
+#include "xsflib/bytes.h"
 
 #include "agblib/agb/arm.h"
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 #include "agblib/agb/thumb.h"
@@ -163,7 +165,7 @@ bool Find2003(const Rom& rom, GameRoutines& r, std::string& error)
     // The handler is ARM code in IWRAM. Its first literal is the driver's object.
     r.handler = agb::ThumbLiteral(rom, load);
     const uint32_t code = r.iwram_source + (r.handler - kIwramBase);
-    if (r.handler < kIwramBase || r.handler + 12 > kIwramBase + r.iwram_size)
+    if (!xsflib::Holds(r.iwram_size, kIwramBase, r.handler, 12))
     {
         error = "the handler " + Hex(r.handler) + " is outside the image of IWRAM";
         return false;
@@ -229,42 +231,40 @@ void CallHandler(agb::System& gba, const GameRoutines& routines)
     gba.Call(routines.handler, std::array<uint32_t, 4>{0, 0, 0, kRegInterruptEnable});
 }
 
-GameDriver::GameDriver(const Rom& rom, const GameRoutines& routines) : routines_(routines), system_(rom)
+std::vector<agb::GameStep> SetUpSteps(const GameRoutines& routines)
+{
+    return {{.address = routines.init | 1, .values = {routines.init_argument}}};
+}
+
+std::vector<agb::GameStep> StartSteps(const GameRoutines& routines, int volume, uint32_t header)
+{
+    if (routines.build == Build::k2002)
+    {
+        return {{.address = routines.music_volume | 1, .values = {uint32_t(volume)}},
+                {.address = routines.play | 1, .values = {header}, .song_values = 0b1}};
+    }
+
+    return {{.address = routines.music_volume | 1, .values = {routines.player, uint32_t(volume)}},
+            {.address = routines.play | 1, .values = {routines.player, header}, .song_values = 0b10}};
+}
+
+GameDriver::GameDriver(const Rom& rom, const GameRoutines& routines) : FifoGameDriver(rom), routines_(routines)
 {
     for (uint32_t i = 0; i < routines_.iwram_size; i++)
     {
         system_.Store(kIwramBase + i, 1, rom.U8(routines_.iwram_source + i));
     }
 
-    system_.Call(routines_.init | 1, std::array<uint32_t, 1>{routines_.init_argument});
+    agb::RunSteps(system_, SetUpSteps(routines_));
 
     // The init points the DMAs at the start of the left ring and at the middle of the right one.
     left_ring_ = system_.Load(kRegDma1Source, 4);
     right_ring_ = system_.Load(kRegDma2Source, 4) - kRightRestart;
 }
 
-void GameDriver::SetMusicVolume(int volume)
+void GameDriver::Start(int volume, uint32_t header)
 {
-    if (routines_.build == Build::k2002)
-    {
-        system_.Call(routines_.music_volume | 1, std::array<uint32_t, 1>{uint32_t(volume)});
-    }
-    else
-    {
-        system_.Call(routines_.music_volume | 1, std::array<uint32_t, 2>{routines_.player, uint32_t(volume)});
-    }
-}
-
-void GameDriver::Play(uint32_t header)
-{
-    if (routines_.build == Build::k2002)
-    {
-        system_.Call(routines_.play | 1, std::array<uint32_t, 1>{header});
-    }
-    else
-    {
-        system_.Call(routines_.play | 1, std::array<uint32_t, 2>{routines_.player, header});
-    }
+    agb::RunSteps(system_, StartSteps(routines_, volume, header));
 }
 
 uint32_t GameDriver::PlayPlace()
@@ -300,11 +300,6 @@ bool GameDriver::Interrupt()
     return true;
 }
 
-const std::vector<int8_t>& GameDriver::Output() const
-{
-    return output_;
-}
-
 uint16_t GameDriver::TimerReload()
 {
     return uint16_t(system_.Load(agb::kRegTimer0Reload, 2));
@@ -313,11 +308,6 @@ uint16_t GameDriver::TimerReload()
 uint16_t GameDriver::InterruptsEnabled()
 {
     return uint16_t(system_.Load(kRegInterruptEnable, 2));
-}
-
-agb::System& GameDriver::Gba()
-{
-    return system_;
 }
 
 } // namespace agblib::webfoot

@@ -17,10 +17,13 @@
 namespace agblib::sequence_export::konami
 {
 
-// A note of the MIDI file, with the frames that the driver plays it in and its ticks in the file.
+// A note of the MIDI file, with the frames that the driver plays it in and its ticks in the file. `played` is the track
+// whose output the note's channel plays in its first frame: the track before it where an older revision's pan sends
+// that track's output to the next PSG channel, and else the note's track.
 struct ConvertedNote
 {
     int track = 0;
+    int played = 0;
     uint32_t on_frame = 0;
     uint32_t off_frame = 0;
     uint32_t on_tick = 0;

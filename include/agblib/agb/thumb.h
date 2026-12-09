@@ -64,6 +64,9 @@ uint32_t ThumbLiteralAddress(const Rom& rom, uint32_t at);
 // Returns the word that the Thumb instruction `ldr rX, [pc, #imm]` at `at` loads.
 uint32_t ThumbLiteral(const Rom& rom, uint32_t at);
 
+// Returns true if a Thumb bl starts at `at`: its two halfwords.
+bool IsThumbBl(const Rom& rom, uint32_t at);
+
 // Returns the target of the Thumb bl at `at`, or 0 if there's no bl there.
 uint32_t BlTarget(const Rom& rom, uint32_t at);
 

@@ -17,6 +17,7 @@ namespace agblib::sequence_export::frontline_xm
 
 using agblib::agb::Rom;
 using agblib::frontline_xm::DriverInfo;
+using agblib::sequence_export::agb::kModuleSampleDigits;
 using agblib::sequence_export::agb::ModuleInstruments;
 using agblib::sequence_export::agb::Sf2File;
 
@@ -61,7 +62,7 @@ public:
     Sf2File Build(const Rom& rom) const;
 
 private:
-    ModuleInstruments<PlayedSample> instruments_;
+    ModuleInstruments<PlayedSample> instruments_{kModuleSampleDigits};
 };
 
 } // namespace agblib::sequence_export::frontline_xm

@@ -9,6 +9,7 @@
 
 #include "seqlib/testing/check.h"
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/frontline_xm/driver.h"
 #include "agblib/frontline_xm/player.h"
@@ -148,6 +149,51 @@ void TestDelayedNote()
 
 } // namespace
 
+void TestGameSteps()
+{
+    // The game's set-up and the start of a song of the second module. The start's values from the song are the module,
+    // the list, the last order and the volume.
+    DriverInfo info;
+    info.sound_init = 0x08000101;
+    info.library = {.load = 0x03000100,
+                    .play = 0x03000200,
+                    .volume = 0x03000300,
+                    .music = 0x03000400,
+                    .output = 0x03000500,
+                    .swap = 0x03000600};
+    info.modules = {{.address = 0x08010000}, {.address = 0x08020000}};
+    info.songs = {{.module = 1, .list = 0x08030000, .last = 7, .volume = 200}};
+
+    const std::vector<agb::GameStep> set_up = SetUpSteps(info);
+    const std::vector<agb::GameStep> start = StartSteps(info, 0);
+
+    SEQLIB_CHECK_EQ(set_up.size(), 3u);
+    SEQLIB_CHECK_EQ(set_up[0].address, 0x08000101u);
+    SEQLIB_CHECK_EQ(set_up[1].address, 0x03000500u);
+    SEQLIB_CHECK_EQ(set_up[2].address, 0x03000600u);
+    for (const agb::GameStep& step : set_up)
+    {
+        SEQLIB_CHECK(step.values.empty() && step.size == 0 && step.song_values == 0);
+    }
+
+    SEQLIB_CHECK_EQ(start.size(), 5u);
+    SEQLIB_CHECK_EQ(start[0].address, 0x03000100u);
+    SEQLIB_CHECK(start[0].values == (std::vector<uint32_t>{0x08020000 - 4, 0}));
+    SEQLIB_CHECK_EQ(start[0].song_values, 0b1);
+    SEQLIB_CHECK_EQ(start[1].address, 0x03000200u);
+    SEQLIB_CHECK(start[1].values == (std::vector<uint32_t>{0x08030000, 0, 7}));
+    SEQLIB_CHECK_EQ(start[1].song_values, 0b101);
+    SEQLIB_CHECK_EQ(start[2].address, 0x03000400u);
+    SEQLIB_CHECK(start[2].values == (std::vector<uint32_t>{1}));
+    SEQLIB_CHECK_EQ(start[2].song_values, 0);
+    SEQLIB_CHECK_EQ(start[3].address, 0x03000300u);
+    SEQLIB_CHECK(start[3].values == (std::vector<uint32_t>{200}));
+    SEQLIB_CHECK_EQ(start[3].song_values, 0b1);
+    SEQLIB_CHECK_EQ(start[4].address, 0x03000500u);
+    SEQLIB_CHECK(start[4].values.empty());
+    SEQLIB_CHECK_EQ(start[4].song_values, 0);
+}
+
 int RunTests()
 {
     TestReadModule();
@@ -155,6 +201,7 @@ int RunTests()
     TestTiming();
     TestOutput();
     TestDelayedNote();
+    TestGameSteps();
 
     return seqlib::testing::Summary("frontline_xm");
 }

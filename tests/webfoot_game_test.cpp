@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 // Tests of the parts of webfoot::GameDriver that a stub shares (agblib/webfoot/game_driver.h): the search for the
-// game's master interrupt handler, and the call of the driver's handler as the master handler makes it. The driver's
-// handlers here are short programs whose instructions come with their assembly.
+// game's master interrupt handler, the call of the driver's handler as the master handler makes it, and the game's
+// steps. The driver's handlers here are short programs whose instructions come with their assembly.
 
 #include <cstdint>
+#include <vector>
 
 #include "seqlib/testing/check.h"
 
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 #include "agblib/agb/system.h"
 #include "agblib/testing/agb_cart.h"
@@ -128,6 +130,52 @@ void TestCallHandler2003()
     SEQLIB_CHECK_EQ(gba.Load(kSeenRegister, 4), kIoBase);
 }
 
+void TestSteps2002()
+{
+    // The 2002 build's routines take the volume and the header. Only the header is the song's.
+    GameRoutines routines;
+    routines.build = Build::k2002;
+    routines.init = 0x08001000;
+    routines.init_argument = 13379;
+    routines.music_volume = 0x08002000;
+    routines.play = 0x08003000;
+
+    const std::vector<agb::GameStep> set_up = SetUpSteps(routines);
+    const std::vector<agb::GameStep> start = StartSteps(routines, 4, 0x08040000);
+
+    SEQLIB_CHECK_EQ(set_up.size(), 1u);
+    SEQLIB_CHECK_EQ(set_up[0].address, 0x08001001u);
+    SEQLIB_CHECK(set_up[0].values == (std::vector<uint32_t>{13379}));
+    SEQLIB_CHECK_EQ(set_up[0].song_values, 0);
+    SEQLIB_CHECK_EQ(start.size(), 2u);
+    SEQLIB_CHECK_EQ(start[0].address, 0x08002001u);
+    SEQLIB_CHECK(start[0].values == (std::vector<uint32_t>{4}));
+    SEQLIB_CHECK_EQ(start[0].song_values, 0);
+    SEQLIB_CHECK_EQ(start[1].address, 0x08003001u);
+    SEQLIB_CHECK(start[1].values == (std::vector<uint32_t>{0x08040000}));
+    SEQLIB_CHECK_EQ(start[1].song_values, 0b1);
+}
+
+void TestSteps2003()
+{
+    // The later build's routines take the music player first.
+    GameRoutines routines;
+    routines.build = Build::k2003;
+    routines.music_volume = 0x08002000;
+    routines.play = 0x08003000;
+    routines.player = 0x03001000;
+
+    const std::vector<agb::GameStep> start = StartSteps(routines, 3, 0x08040000);
+
+    SEQLIB_CHECK_EQ(start.size(), 2u);
+    SEQLIB_CHECK_EQ(start[0].address, 0x08002001u);
+    SEQLIB_CHECK(start[0].values == (std::vector<uint32_t>{0x03001000, 3}));
+    SEQLIB_CHECK_EQ(start[0].song_values, 0);
+    SEQLIB_CHECK_EQ(start[1].address, 0x08003001u);
+    SEQLIB_CHECK(start[1].values == (std::vector<uint32_t>{0x03001000, 0x08040000}));
+    SEQLIB_CHECK_EQ(start[1].song_values, 0b10);
+}
+
 int RunTests()
 {
     TestMasterHandler2002();
@@ -135,6 +183,8 @@ int RunTests()
     TestNoMasterHandler();
     TestCallHandler2002();
     TestCallHandler2003();
+    TestSteps2002();
+    TestSteps2003();
 
     return seqlib::testing::Summary("webfoot_game");
 }

@@ -15,8 +15,6 @@ namespace agblib::sequence_export::logikstate
 using agblib::logikstate::kModulePeriods;
 using agblib::logikstate::kPeriodClock;
 using agblib::logikstate::kStoppedLength;
-using agblib::sequence_export::agb::AddLoopGuard;
-using agblib::sequence_export::agb::LengthenLoop;
 namespace sf2 = seqlib::sf2;
 
 namespace
@@ -51,8 +49,7 @@ sf2::Sample MakeSample(const Rom& rom, const PlayedSample& played, const char* n
         }
 
         s.loop_end = uint32_t(s.data.size());
-        LengthenLoop(s);
-        AddLoopGuard(s);
+        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
     if (s.data.empty())
@@ -88,7 +85,7 @@ Sf2File InstrumentSet::Build(const Rom& rom) const
         return MakeSample(rom, played, name);
     };
 
-    return instruments_.Build(make_sample);
+    return instruments_.Build<Sf2File>(make_sample);
 }
 
 uint32_t SampleRate(const Rom& rom, const Module& module, uint16_t fine_tune)

@@ -397,6 +397,93 @@ void TestUsualLengthCode()
     Check(UsualLengthCode(1000) == 48, "a length past N96");
 }
 
+// MEMACC's operations, as the driver's handler of code 0xB9 reads them: 0 to 2 set, add and subtract with the value, 3
+// to 5 the same with the byte that the value names, 6 to 11 jump if the byte is equal, not equal, greater, greater or
+// equal, less or equal or less than the value, and 12 to 17 the same against the byte that the value names. An
+// operation above 17 isn't one of them.
+void TestMemAcc()
+{
+    using agblib::mp2k::kMemAccOperations;
+    using agblib::mp2k::MemAccChange;
+    using agblib::mp2k::MemAccJumps;
+
+    struct Expected
+    {
+        Kind kind;
+        bool named;
+    };
+    const Expected expected[18] = {
+        {Kind::kSetVariable, false},          {Kind::kAddVariable, false},       {Kind::kSubtractVariable, false},
+        {Kind::kSetVariable, true},           {Kind::kAddVariable, true},        {Kind::kSubtractVariable, true},
+        {Kind::kJumpIfEqual, false},          {Kind::kJumpIfNotEqual, false},    {Kind::kJumpIfGreater, false},
+        {Kind::kJumpIfGreaterOrEqual, false}, {Kind::kJumpIfLessOrEqual, false}, {Kind::kJumpIfLess, false},
+        {Kind::kJumpIfEqual, true},           {Kind::kJumpIfNotEqual, true},     {Kind::kJumpIfGreater, true},
+        {Kind::kJumpIfGreaterOrEqual, true},  {Kind::kJumpIfLessOrEqual, true},  {Kind::kJumpIfLess, true},
+    };
+    Check(kMemAccOperations == 18, "MEMACC's 18 operations");
+    for (int op = 0; op < 19; op++)
+    {
+        const bool jumps = op >= 6;
+        std::vector<uint8_t> bytes = {0xB9, uint8_t(op), 0x05, 0x07};
+        if (jumps && op < 18)
+        {
+            Put32(bytes, At(0));
+        }
+
+        bytes.push_back(0xB1); // FINE
+        const Decoded decoded = Decode(bytes);
+        const std::vector<Command>& items = decoded.sequence.items;
+        const std::string name = "MEMACC " + std::to_string(op);
+        if (items.empty())
+        {
+            Check(false, name + ": no items");
+            continue;
+        }
+
+        if (op == 18)
+        {
+            Check(items[0].kind == Kind::kOther, name + " stays undecoded");
+            continue;
+        }
+
+        const Command& c = items[0];
+        // A value operand is in units of kOne. A byte's number stays as it is.
+        Check(c.kind == expected[op].kind && c.index == 5 && c.value.value == (expected[op].named ? 7 : 7 * kOne) &&
+                  c.value.source == (expected[op].named ? Source::kVariable : Source::kValue) &&
+                  (!jumps || c.target == 0),
+              name);
+        Check(EncodesBack(decoded, bytes), name + " encodes back");
+    }
+
+    Check(MemAccChange(0, 10, 3) == 3 && MemAccChange(1, 10, 3) == 13 && MemAccChange(2, 10, 3) == 7,
+          "set, add and subtract");
+    Check(MemAccChange(1, 250, 10) == 4 && MemAccChange(2, 3, 10) == 249, "the byte wraps around");
+
+    // Each comparison of a byte of 4, 5 and 6 with 5.
+    const bool holds[6][3] = {
+        {false, true, false}, {true, false, true}, {false, false, true},
+        {false, true, true},  {true, true, false}, {true, false, false},
+    };
+    for (int comparison = 0; comparison < 6; comparison++)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            Check(MemAccJumps(comparison, uint8_t(4 + i), 5) == holds[comparison][i],
+                  "comparison " + std::to_string(comparison) + " of " + std::to_string(4 + i) + " with 5");
+        }
+    }
+}
+
+// The exact length code of a length: one of the driver's lengths, or none.
+void TestLengthCode()
+{
+    using agblib::mp2k::LengthCode;
+
+    Check(LengthCode(0) == std::optional<int>(0) && LengthCode(24) == std::optional<int>(24), "TIE's 0 and N24");
+    Check(LengthCode(28) == std::optional<int>(25) && LengthCode(96) == std::optional<int>(48), "N28 and N96");
+    Check(!LengthCode(27) && !LengthCode(97) && !LengthCode(-1), "lengths that no code gives");
+}
+
 } // namespace
 
 int main()
@@ -410,6 +497,8 @@ int main()
     TestOpaque();
     TestRefusals();
     TestUsualLengthCode();
+    TestMemAcc();
+    TestLengthCode();
 
     return xsflib::testing::Summary("MP2K's commands");
 }

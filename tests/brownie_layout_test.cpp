@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,8 +20,11 @@
 #include "seqlib/testing/check.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
+#include "xsflib/testing/kind_of.h"
 
+#include "agb_test_util.h"
 #include "agblib/agb/gba.h"
+#include "agblib/agb/layout.h"
 #include "agblib/agb/rom.h"
 #include "agblib/brownie/commands.h"
 #include "agblib/brownie/driver.h"
@@ -32,7 +36,9 @@ namespace
 {
 
 using namespace agblib::testing::brownie_cart;
+using agblib::agb::NoRoom;
 using seqlib::testing::Throws;
+using xsflib::testing::KindOf;
 
 namespace brownie = agblib::brownie;
 namespace sar = ntdlib::sar;
@@ -382,12 +388,12 @@ void TestRefusals()
     // A run past the largest ROM that the GBA maps.
     bad = layout;
     bad.pieces.emplace_back(std::vector<uint8_t>(brownie::kLargestRom, 0));
-    SEQLIB_CHECK(refused(bad));
+    SEQLIB_CHECK(KindOf<NoRoom>([&] { brownie::Join(bad); }) == agblib::agb::RoomKind::kRom);
 
     // A region that outgrows its place and the largest ROM.
     bad = layout;
     Grow(bad, SequenceOf(bad, info, 2), brownie::kLargestRom);
-    SEQLIB_CHECK(refused(bad));
+    SEQLIB_CHECK(KindOf<NoRoom>([&] { brownie::Join(bad); }) == agblib::agb::RoomKind::kRom);
 }
 
 // The free space is past the last byte that the driver reads, in the run at the ROM's end. A ROM that ends with other

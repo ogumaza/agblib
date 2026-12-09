@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "ntdlib/mapped_bytes.h"
+#include "xsflib/mapped_bytes.h"
 #include "xsflib/text.h"
 
 namespace agblib::agb
@@ -47,9 +47,9 @@ public:
     }
 
     // Returns the image as bytes mapped at 0x08000000. The view is valid until the image changes.
-    ntdlib::MappedBytes View() const
+    xsflib::MappedBytes View() const
     {
-        return ntdlib::MappedBytes(data_, kRomBase);
+        return xsflib::MappedBytes(data_, kRomBase);
     }
 
     bool Contains(uint32_t addr, uint32_t len = 1) const

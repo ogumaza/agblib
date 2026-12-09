@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "xsflib/bytes.h"
 
 #include "agblib/agb/rom.h"
+#include "agblib/mp2k/commands.h"
 #include "agblib/mp2k/song.h"
 #include "agblib/testing/agb_cart.h"
 
@@ -26,6 +28,8 @@ namespace agblib::testing::mp2k_cart
 using agblib::agb::kRomBase;
 using agblib::mp2k::ClockLength;
 using agblib::mp2k::kVoiceKeySplit;
+using agblib::mp2k::LengthCode;
+using agblib::mp2k::UsualLengthCode;
 using enum agblib::mp2k::Command;
 
 // Addresses of the synthetic driver's parts in a test cartridge.
@@ -65,20 +69,6 @@ inline constexpr uint32_t kLaterCamelotMode = 0x0095C500;
 inline constexpr uint16_t kSongStartCode[18] = {0xB500, 0x0400, 0x4A08, 0x4909, 0x0B40, 0x1840, 0x8883, 0x0059, 0x18C9,
                                                 0x0089, 0x1889, 0x680A, 0x6801, 0x1C10, 0xF000, 0xF800, 0xBC01, 0x4700};
 
-// Returns the index of `ticks` in the driver's table of note lengths and waits, or -1 if it isn't one of them.
-inline int LengthIndex(int ticks)
-{
-    for (int i = 0; i < 49; i++)
-    {
-        if (ClockLength(i) == ticks)
-        {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
 // Appends a 32-bit word in little-endian byte order. The name stays in this namespace for the code that calls it here.
 using xsflib::AppendLe32;
 
@@ -97,13 +87,7 @@ public:
     {
         while (ticks > 0)
         {
-            int step = std::min(ticks, 96);
-            int index = LengthIndex(step);
-            while (index < 0)
-            {
-                index = LengthIndex(--step);
-            }
-
+            const int index = UsualLengthCode(std::min(ticks, 96));
             bytes_.push_back(uint8_t(kCmdWait + index));
             ticks -= ClockLength(index);
         }
@@ -114,13 +98,13 @@ public:
     // Adds a note of `ticks` with the arguments that aren't -1. `ticks` has to be one of the driver's lengths.
     Track& Note(int ticks, int key = -1, int velocity = -1, int extra = -1)
     {
-        const int index = LengthIndex(ticks);
-        if (index <= 0)
+        const std::optional<int> index = LengthCode(ticks);
+        if (!index || *index == 0)
         {
             throw std::invalid_argument("a note of a length that isn't one of the driver's");
         }
 
-        bytes_.push_back(uint8_t(kCmdTie + std::max(index, 1)));
+        bytes_.push_back(uint8_t(kCmdTie + *index));
         for (int arg : {key, velocity, extra})
         {
             if (arg >= 0)

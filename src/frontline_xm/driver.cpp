@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "agblib/agb/arm.h"
+#include "agblib/agb/game_steps.h"
 #include "agblib/agb/rom.h"
 
 namespace agblib::frontline_xm
@@ -63,6 +64,9 @@ constexpr int32_t kLiteralSilence = -0x5798; // in the mixer's code that the pla
 
 // The step's product with the rate's factor keeps bits 18 to 49.
 constexpr int kStepShift = 18;
+
+// The load takes the module's header less 4: the word before the header.
+constexpr uint32_t kLoadOffset = 4;
 
 // The limits of a module's header that a read accepts.
 constexpr uint32_t kMaxRows = 256;
@@ -326,6 +330,26 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
     }
 
     return true;
+}
+
+std::vector<agb::GameStep> SetUpSteps(const DriverInfo& info)
+{
+    return {{.address = info.sound_init}, {.address = info.library.output}, {.address = info.library.swap}};
+}
+
+std::vector<agb::GameStep> StartSteps(const DriverInfo& info, int song)
+{
+    const Song& s = info.songs.at(size_t(song));
+    const Library& lib = info.library;
+    return {
+        {.address = lib.load,
+         .values = {info.modules.at(size_t(s.module)).address - kLoadOffset, 0},
+         .song_values = 0b1},
+        {.address = lib.play, .values = {s.list, 0, s.last}, .song_values = 0b101},
+        {.address = lib.music, .values = {1}},
+        {.address = lib.volume, .values = {s.volume}, .song_values = 0b1},
+        {.address = lib.output},
+    };
 }
 
 } // namespace agblib::frontline_xm

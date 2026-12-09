@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // Unit tests for what the GBA's conversions share: safe file names, the SoundFont writer, the SFZ files, the banks of a
-// song's programs, the beat grid and the levels for a mixer that pans linearly.
+// song's programs, the beat grid, the levels for a mixer that pans linearly and the noise channel's clock.
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +22,7 @@
 #include "seqlib/wav.h"
 #include "xsflib/testing/near.h"
 
+#include "agblib/agb/noise.h"
 #include "agblib/sequence_export/agb/beat_grid.h"
 #include "agblib/sequence_export/agb/midi.h"
 #include "agblib/sequence_export/agb/psg.h"
@@ -96,7 +97,7 @@ void TestSf2Writer()
     z.generators = {sf2::Generator::Value(sf2::kSampleId, 0), sf2::Generator::Range(sf2::kKeyRange, 0, 127)};
     inst.zones.push_back(z);
     sf.instruments.push_back(inst);
-    sf.presets.push_back(MakePreset("Preset", 0, 5, 0));
+    sf.presets.push_back(sf2::InstrumentPreset("Preset", 0, 5, 0));
 
     const std::string path = Utf8(TempPath("test.sf2"));
     std::string err;
@@ -186,7 +187,8 @@ Sf2File SfzSoundFont()
     sf.instruments.push_back(
         MakeInstrument("Square", {SampleZone(0, true, 0, 59, 125), RootKeyZone(0, true, 60, 127, 72)}));
     sf.instruments.push_back(MakeInstrument("Sample", {SampleZone(1, true)}));
-    sf.presets = {MakePreset("Square", 0, 0, 0), MakePreset("Sample", 1, 5, 1), MakePreset("Square", kDrumBank, 0, 0)};
+    sf.presets = {sf2::InstrumentPreset("Square", 0, 0, 0), sf2::InstrumentPreset("Sample", 1, 5, 1),
+                  sf2::InstrumentPreset("Square", kDrumBank, 0, 0)};
 
     return sf;
 }
@@ -597,6 +599,42 @@ void TestLinearLevels()
     SEQLIB_CHECK(Near(CentredReferenceGain(), -30.10, 0.01));
 }
 
+// The noise channel's clock at each NR43 setting (GBATEK, "Sound Channel 4 - Noise"): 524288 Hz / r / 2^(s+1), with r
+// = 0.5 for a ratio of 0. Shifts 14 and 15 stop the clock.
+void TestNoiseClock()
+{
+    using agblib::agb::kNoiseClock;
+    using agblib::agb::NoiseClockRuns;
+    using agblib::agb::NoiseDivisor;
+
+    SEQLIB_CHECK(kNoiseClock == 524288);
+    SEQLIB_CHECK(NoiseClock(0x00) == 524288 && NoiseDivisor(0x00) == 1);
+    SEQLIB_CHECK(NoiseClock(0x01) == 262144 && NoiseDivisor(0x01) == 2);
+    SEQLIB_CHECK(NoiseClock(0x10) == 262144 && NoiseDivisor(0x10) == 2);
+    SEQLIB_CHECK(NoiseClock(0x37) == 524288.0 / 7 / 16 && NoiseDivisor(0x37) == 112);
+    SEQLIB_CHECK(NoiseClock(0x08) == NoiseClock(0x00));
+    bool all = true;
+    for (int setting = 0; setting < 256; setting++)
+    {
+        const int ratio = setting & 7;
+        const int shift = setting >> 4;
+        all = all && NoiseClock(uint8_t(setting)) == 524288 / (ratio ? double(ratio) : 0.5) / double(2 << shift);
+    }
+    SEQLIB_CHECK(all);
+    SEQLIB_CHECK(NoiseClockRuns(0xD7) && !NoiseClockRuns(0xE0) && !NoiseClockRuns(0xFF));
+
+    // Three steps of the clock at NR43 0x01 (a divisor of 2) with a remainder of 1, then one more with it.
+    uint32_t clock = 0;
+    const uint32_t lfsr = AdvanceNoise(0x7FFF, clock, 7, 0x01);
+    SEQLIB_CHECK(lfsr == NextLfsr(NextLfsr(NextLfsr(0x7FFF, false), false), false) && clock == 1);
+    SEQLIB_CHECK(AdvanceNoise(lfsr, clock, 1, 0x01) == NextLfsr(lfsr, false) && clock == 0);
+    SEQLIB_CHECK(AdvanceNoise(0x7FFF, clock, 4, 0x09) == NextLfsr(NextLfsr(0x7FFF, true), true) && clock == 0);
+
+    // A stopped clock leaves the LFSR and the remainder alone.
+    clock = 1;
+    SEQLIB_CHECK(AdvanceNoise(0x1234, clock, 1000, 0xE0) == 0x1234 && clock == 1);
+}
+
 // Runs every test. Returns the exit code.
 int RunTests()
 {
@@ -615,6 +653,7 @@ int RunTests()
     TestBeatGridWholeUnits();
     TestBeatGridMarker();
     TestLinearLevels();
+    TestNoiseClock();
 
     return seqlib::testing::Summary("sequence_export_agb");
 }

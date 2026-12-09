@@ -10,7 +10,10 @@
 #include <stdexcept>
 #include <vector>
 
+#include "xsflib/bytes.h"
+
 #include "agblib/agb/sound_registers.h"
+#include "agblib/agb/system.h"
 #include "agblib/quintet/song.h"
 
 namespace agblib::quintet
@@ -155,7 +158,7 @@ bool GameDriver::Playing()
 
 uint32_t GameDriver::RomAddress(uint32_t address) const
 {
-    if (routines_.image && address >= agb::kEwramBase && address < agb::kEwramBase + kProgramBytes)
+    if (routines_.image && xsflib::Holds(kProgramBytes, agb::kEwramBase, address, 1))
     {
         return routines_.image + (address - agb::kEwramBase);
     }

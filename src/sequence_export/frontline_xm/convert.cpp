@@ -34,18 +34,17 @@ using agblib::frontline_xm::Module;
 using agblib::frontline_xm::Player;
 using agblib::frontline_xm::Song;
 using agblib::sequence_export::agb::FinishModuleSimulation;
+using agblib::sequence_export::agb::kModuleFullLevel;
 using agblib::sequence_export::agb::kModuleMaxSeconds;
 using agblib::sequence_export::agb::MissingSongWarning;
 using agblib::sequence_export::agb::ModuleRecorder;
 using agblib::sequence_export::agb::ModuleSimulation;
+using agblib::sequence_export::agb::ModuleVoice;
+using agblib::sequence_export::agb::RecordModuleTick;
 using agblib::sequence_export::agb::RunModuleSong;
-using agblib::sequence_export::agb::Sounding;
 
 namespace
 {
-
-// The MIDI writer's levels have full scale at 128.
-constexpr double kFullLevel = 128;
 
 // A point at the gain 2^14 (volume x master volume) plays at full scale.
 constexpr double kFullGain = 1 << 14;
@@ -58,17 +57,8 @@ uint32_t WholePoints(uint32_t position)
     return uint32_t((uint64_t(position) + kPointUnit - 1) >> kPositionShift);
 }
 
-// A channel after a tick.
-struct VoiceState
-{
-    bool playing = false;
-    uint32_t starts = 0; // the channel's count of the starts of its sample
-    PlayedSample sample; // with the point that the channel plays next as its offset
-    int number = 0;      // the instrument's number in its module
-    double rate = 0;     // Hz
-    double left = 0;     // where kFullLevel is full scale
-    double right = 0;
-};
+// A channel after a tick. Its number is the instrument's in its module.
+using VoiceState = ModuleVoice<PlayedSample>;
 
 using Simulation = ModuleSimulation<VoiceState>;
 
@@ -112,7 +102,7 @@ VoiceState VoiceOf(const Rom& rom, const DriverInfo& info, uint8_t master, const
 
     s.number = c.number;
     s.rate = double(c.step) * info.Rate(rom) / kPointUnit;
-    s.left = std::min(double(c.volume) * master * kFullLevel / kFullGain, kFullLevel);
+    s.left = std::min(double(c.volume) * master * kModuleFullLevel / kFullGain, kModuleFullLevel);
     s.right = s.left;
 
     return s;
@@ -137,31 +127,13 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, int song, int loops,
     sim.rate = info.Rate(rom);
 
     ModuleRecorder recorder(sim, loops, start_pass);
+    const auto voice_of = [&](uint32_t c)
+    {
+        return VoiceOf(rom, info, player.Master(), player.ChannelAt(int(c)));
+    };
     player.on_tick = [&]()
     {
-        if (recorder.Full())
-        {
-            return;
-        }
-        if (player.RowRead())
-        {
-            const std::vector<uint32_t> state = {player.Speed(), player.Bpm()};
-            recorder.Visit({player.RowOrder(), player.RowNumber(), state});
-            recorder.AddRow(player.RowOrder(), player.RowNumber(),
-                            std::max<uint32_t>(player.Speed(), 1) * player.TickSamples());
-        }
-        if (sim.rows.empty())
-        {
-            return;
-        }
-
-        bool sounds = false;
-        for (int c = 0; c < kChannels; c++)
-        {
-            sim.voices.push_back(VoiceOf(rom, info, player.Master(), player.ChannelAt(c)));
-            sounds = sounds || Sounding(sim.voices.back());
-        }
-        recorder.AddStep(player.Elapsed(), sounds);
+        RecordModuleTick(sim, recorder, player, player.Bpm(), true, voice_of);
     };
 
     const uint64_t most = kModuleMaxSeconds * uint64_t(sim.rate);

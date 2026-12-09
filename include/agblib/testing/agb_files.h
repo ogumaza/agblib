@@ -25,8 +25,6 @@
 namespace agblib::testing::agb_files
 {
 using agblib::sequence_export::agb::ConvertSettings;
-using agblib::sequence_export::agb::kLoopGuard;
-using agblib::sequence_export::agb::kMinLoop;
 
 // Returns the default settings for a conversion that writes its files to this run's temp folder. The files' names start
 // with `base_name`.
@@ -53,8 +51,8 @@ inline Sf2Records ReadSf2(const std::string& path);
 inline bool HasGlobalZoneModulators(const Sf2Records& sf);
 
 // Returns true if `s` loops from point `loop_start` over `length` points, repeated as many times as it takes to reach
-// kMinLoop points, and its data ends kLoopGuard points after the loop. Every point after the first pass repeats the
-// point `length` before it.
+// seqlib's sf2::kMinLoop points, and its data ends sf2::kLoopPadding points after the loop. Every point after the first
+// pass repeats the point `length` before it.
 inline bool LengthenedLoop(const seqlib::sf2::Sample& s, uint32_t loop_start, uint32_t length);
 
 inline ConvertSettings TempSettings(const std::string& base_name)
@@ -172,9 +170,9 @@ inline bool LengthenedLoop(const seqlib::sf2::Sample& s, uint32_t loop_start, ui
         return false;
     }
 
-    const uint32_t repeats = (kMinLoop + length - 1) / length;
+    const uint32_t repeats = (seqlib::sf2::kMinLoop + length - 1) / length;
     if (s.loop_start != loop_start || s.loop_end != loop_start + repeats * length ||
-        s.data.size() != size_t(s.loop_end) + kLoopGuard)
+        s.data.size() != size_t(s.loop_end) + seqlib::sf2::kLoopPadding)
     {
         return false;
     }
