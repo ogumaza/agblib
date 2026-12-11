@@ -939,6 +939,16 @@ int SongVolume(const DriverInfo& info, int song)
     return setting ? setting->volume : kFullPlayerVolume;
 }
 
+int DmaPeriod(const DriverInfo& info)
+{
+    if (info.samples_per_frame <= 0)
+    {
+        return 0;
+    }
+
+    return int(std::min<uint32_t>(kPcmBufferSize / uint32_t(info.samples_per_frame), 255));
+}
+
 uint32_t SongAddress(const Rom& rom, const DriverInfo& info, int song)
 {
     if (song < 0 || song >= info.song_count)

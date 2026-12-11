@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,11 @@ using agblib::agb::Rom;
 using agblib::mp2k::DriverInfo;
 using agblib::sequence_export::agb::ConvertSettings;
 using agblib::sequence_export::agb::SongReport;
+
+// Returns the reverb time in seconds of a song's reverb `reverb` (0 to 127) in a driver of `info`, or of Camelot's echo
+// in a driver with Camelot's mixer: the time of its enhanced form (agblib::mp2k::EnhancedReverb) on a centred impulse.
+// The reverb repeats each part of the buffer a pass later. No value without a reverb, or where the measure gives none.
+std::optional<double> ReverbSeconds(const DriverInfo& info, int reverb);
 
 // Works out a song's length, loop and tracks the way ConvertSong() does, without writing anything.
 SongReport InspectSong(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings);

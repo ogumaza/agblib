@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,6 @@ constexpr int kOutputShift = 5;
 
 // The echo adds this to the sum of the volumes. The output then takes its bias off the echo's sums too.
 constexpr uint16_t kEchoVolume = 0x100;
-constexpr int kEchoLevelShift = 4;
 constexpr uint32_t kMillisecondsPerSecond = 1000;
 
 // The bits of an address above a megabyte: the table of silent points has an entry for each megabyte.
@@ -285,19 +285,19 @@ void Player::SetUpEcho()
     const uint32_t header = song_.address;
     const bool other = rom_.U32(header + kHeaderEchoOther) != 0;
     const uint32_t length = rom_.U32(header + (other ? kHeaderEchoOtherLength : kHeaderEchoLength));
-    echo_.channels = rom_.U32(header + kHeaderEchoChannels);
+    echo_.settings.channels = rom_.U32(header + kHeaderEchoChannels);
     if (length == 0)
     {
-        if (echo_.channels != 0)
+        if (echo_.settings.channels != 0)
         {
-            MarkUnmodelled("the song plays " + std::to_string(echo_.channels) +
+            MarkUnmodelled("the song plays " + std::to_string(echo_.settings.channels) +
                            " channels into an echo without a buffer");
         }
 
         return;
     }
 
-    if (echo_.channels == 0)
+    if (echo_.settings.channels == 0)
     {
         return;
     }
@@ -307,54 +307,39 @@ void Player::SetUpEcho()
         MarkUnmodelled("the song has an echo, which the model plays only for the builds before 3.03A");
     }
 
-    if (echo_.channels > song_.channels)
+    if (echo_.settings.channels > song_.channels)
     {
         MarkUnmodelled("the song plays more channels into the echo than it has");
     }
 
+    // The driver sizes the buffer in signed 32-bit arithmetic. A product of the rate and the length past 2^31 - 1 turns
+    // negative, and one past 2^32 keeps only its low 32 bits. Only a garbled header gives such a length, over 102 s at
+    // 21,025 Hz. The model plays no echo for it rather than follow the wrapped size.
+    if (uint64_t(rate_.rate) * length > uint64_t(std::numeric_limits<int32_t>::max()))
+    {
+        MarkUnmodelled("the song's echo buffer of " + std::to_string(length) + " ms is too long for the driver");
+        return;
+    }
+
     echo_.on = true;
-    echo_.buffer.assign(int32_t(rate_.rate * length) / int32_t(kMillisecondsPerSecond), 0);
+    echo_.settings.size = uint32_t(int32_t(rate_.rate * length) / int32_t(kMillisecondsPerSecond));
     for (uint32_t tap = 0; tap < kEchoTaps; ++tap)
     {
         const uint32_t delay = rom_.U32(header + kHeaderEchoDelays + tap * 4);
-        echo_.delays[tap] = uint32_t(int32_t(delay * rate_.rate) / int32_t(kMillisecondsPerSecond));
-        echo_.levels[tap] = rom_.S32(header + kHeaderEchoLevels + tap * 4);
+        echo_.settings.delays[tap] = uint32_t(int32_t(delay * rate_.rate) / int32_t(kMillisecondsPerSecond));
+        echo_.settings.levels[tap] = rom_.S32(header + kHeaderEchoLevels + tap * 4);
     }
+
+    echo_.line = EchoLine(echo_.settings);
 }
 
 int32_t Player::NextEchoTaps()
 {
-    const uint32_t size = uint32_t(echo_.buffer.size());
-    if (echo_.place == size)
+    bool outside = false;
+    const int32_t taps = echo_.line.NextTaps(outside);
+    if (outside)
     {
-        echo_.place = 0;
-    }
-
-    const auto tap = [&](uint32_t delay)
-    {
-        int32_t at = int32_t(echo_.place + size - delay);
-        if (at >= int32_t(size))
-        {
-            at -= int32_t(size);
-        }
-
-        if (at < 0)
-        {
-            MarkUnmodelled("an echo's tap is longer than its buffer");
-            return 0;
-        }
-
-        return int32_t(int16_t(echo_.buffer[size_t(at)]));
-    };
-
-    int32_t taps = (tap(echo_.delays[0]) * echo_.levels[0]) >> kEchoLevelShift;
-    if (echo_.delays[1] != 0)
-    {
-        taps += (tap(echo_.delays[1]) * echo_.levels[1]) >> kEchoLevelShift;
-        if (echo_.delays[2] != 0)
-        {
-            taps += tap(echo_.delays[2]) >> kEchoLevelShift;
-        }
+        MarkUnmodelled("an echo's tap is longer than its buffer");
     }
 
     return taps;
@@ -370,9 +355,8 @@ void Player::RunEcho()
     {
         const int32_t taps = NextEchoTaps();
         const uint32_t sum = uint32_t(MixSample(sample)) - uint32_t(bias) + uint32_t(taps);
-        echo_.buffer[echo_.place] = uint16_t(sum);
+        echo_.line.Store(uint16_t(sum));
         SetMixSample(sample, uint16_t(sum + uint32_t(echo_bias)));
-        ++echo_.place;
     }
 
     mix_volume_ = uint16_t(mix_volume_ + kEchoVolume);
@@ -498,7 +482,7 @@ void Player::SignedFrame()
             mixed = mixed || channels_[i].sounding;
         }
     };
-    const size_t before_echo = std::min<size_t>(echo_.channels, channels_.size());
+    const size_t before_echo = std::min<size_t>(echo_.settings.channels, channels_.size());
     run(0, before_echo);
 
     // An echo takes the sums as they are even where no channel sounded, and runs while the music has a volume and a
@@ -654,14 +638,14 @@ void Player::SetUpSignedEcho()
 {
     // The mixer's handler gives the echo's channels and taps. The buffer lasts the longest tap.
     const uint32_t data = rom_.U32(rom_.U32(song_.entry + kListMixerHandler) + kHandlerData);
-    echo_.channels = rom_.U32(data + kMixerEchoChannels);
+    echo_.settings.channels = rom_.U32(data + kMixerEchoChannels);
     echo_.on = rom_.U32(data + kMixerEchoTaps) != 0;
     if (!echo_.on)
     {
         return;
     }
 
-    if (echo_.channels > song_.channels)
+    if (echo_.settings.channels > song_.channels)
     {
         MarkUnmodelled("the song plays more channels into the echo than it has");
     }
@@ -670,12 +654,13 @@ void Player::SetUpSignedEcho()
     for (uint32_t tap = 0; tap < kEchoTaps; ++tap)
     {
         const uint32_t at = data + kMixerEchoTaps + tap * kMixerEchoTapSize;
-        echo_.delays[tap] = rom_.U32(at) * rate_.rate / kMillisecondsPerSecond;
-        echo_.levels[tap] = rom_.S32(at + 4);
-        longest = std::max(longest, echo_.delays[tap]);
+        echo_.settings.delays[tap] = rom_.U32(at) * rate_.rate / kMillisecondsPerSecond;
+        echo_.settings.levels[tap] = rom_.S32(at + 4);
+        longest = std::max(longest, echo_.settings.delays[tap]);
     }
 
-    echo_.buffer.assign(longest, 0);
+    echo_.settings.size = longest;
+    echo_.line = EchoLine(echo_.settings);
 }
 
 void Player::RunSignedEcho()
@@ -686,8 +671,7 @@ void Player::RunSignedEcho()
         const int32_t taps = NextEchoTaps();
         const uint16_t sum = uint16_t(uint32_t(int32_t(int16_t(MixSample(sample)))) + uint32_t(taps));
         SetMixSample(sample, sum);
-        echo_.buffer[echo_.place] = sum;
-        ++echo_.place;
+        echo_.line.Store(sum);
     }
 }
 

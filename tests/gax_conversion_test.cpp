@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -111,15 +112,21 @@ double HoldSeconds(uint32_t frame)
     return (frame + hold) * kFrame / kRate;
 }
 
-// Returns true if `events` set controller 11 to `value`.
-bool SetsExpression(const std::vector<seqlib::midi::Event>& events, uint8_t value)
+// Returns true if `events` set controller `controller` to `value`.
+bool SetsController(const std::vector<seqlib::midi::Event>& events, uint8_t controller, uint8_t value)
 {
     const auto sets = [&](const seqlib::midi::Event& e)
     {
-        return e.bytes[1] == 11 && e.bytes[2] == value;
+        return e.bytes[1] == controller && e.bytes[2] == value;
     };
 
     return std::any_of(events.begin(), events.end(), sets);
+}
+
+// Returns true if `events` set controller 11 to `value`.
+bool SetsExpression(const std::vector<seqlib::midi::Event>& events, uint8_t value)
+{
+    return SetsController(events, 11, value);
 }
 
 // A song converts to a MIDI file with a track for each channel that plays notes. A step lasts 120 MIDI ticks, and 4
@@ -592,10 +599,13 @@ void TestEarlierLoudSong()
     SEQLIB_CHECK(level->second == 2 && held->second == 2);
 }
 
-// A song whose first channel plays into the echo of the build 3.01 converts without the echo, and the report lists the
-// channel's notes among its approximations. The second channel's notes play after the echo. The test's waves have
-// points of 0, the lowest of an unsigned point. The output stage takes the bias of the two channels and the echo off
-// the sums, holds them, and the report lists the held samples too.
+// A song whose first channel plays into the echo of the build 3.01: one tap of 1 ms at 8/16. The first channel sends
+// 8 * 8 = 64 to CC91, and the second channel, which plays after the echo, sends 0. The file starts with Reverb Type and
+// Reverb Time: the echo falls by 60 dB in 10 repeats of 1 ms, under MIDI's 0.37 s, which the message's value 0 stands
+// for. The report names the echo as a reverb and the short time, each with the first channel's 2 notes. The echo's
+// buffer keeps 16-bit sums, and the report names no cut of the tail. The test's waves have points of 0, the lowest of
+// an unsigned point. The output stage takes the bias of the two channels and the echo off the sums, holds them, and the
+// report lists the held samples too.
 void TestEchoSong()
 {
     Cart cart("3.01 (Sep 13 2002)", 4, agblib::gax::Silence::kFirstWave);
@@ -604,13 +614,28 @@ void TestEchoSong()
     SetShortEcho(song);
     cart.PutSong(0, song);
     const Rom rom = cart.ToRom();
+    const DriverInfo info = Detect(rom);
+    const agblib::gax::Player player(rom, info.songs[0], {}, &info.PlayerBuild());
+    const std::optional<agblib::gax::EchoSettings> echo = player.Echo();
 
-    const SongReport report = ConvertSong(rom, Detect(rom), 0, TempSettings("gax_echo"), nullptr);
+    const SongFiles files = ConvertSongFiles(rom, info, 0, TempSettings("gax_echo"));
 
-    SEQLIB_REQUIRE(report.ok && report.approximations.size() == 2);
-    SEQLIB_CHECK(report.approximations.begin()->first.find("echo of channel 1:") != std::string::npos);
-    SEQLIB_CHECK_EQ(report.approximations.begin()->second, 2u);
-    SEQLIB_CHECK(std::next(report.approximations.begin())->first.starts_with("the game's output stage holds"));
+    SEQLIB_REQUIRE(echo && echo->channels == 1 && echo->delays[0] != 0);
+    const std::optional<double> seconds = agblib::sequence_export::gax::EchoSeconds(*echo, player.Rate().rate);
+    const SongReport& report = files.report;
+    SEQLIB_REQUIRE(report.ok && report.approximations.size() == 3);
+    const seqlib::midi::File midi = seqlib::midi::Read(files.midi);
+    SEQLIB_CHECK(agblib::sequence_export::gax::EchoSend(*echo) == 64);
+    SEQLIB_CHECK(SetsController(midi.Find(0xB0), 91, 64) && SetsController(midi.Find(0xB1), 91, 0));
+    SEQLIB_CHECK(seconds && *seconds < 0.37);
+    SEQLIB_CHECK(midi.Find(0xF0).size() == 2);
+    SEQLIB_CHECK(report.approximations.count(
+                     "the echo of channel 1 as CC91, the synth's reverb, with the decay of the repeats") == 1);
+    for (const auto& [what, notes] : report.approximations)
+    {
+        SEQLIB_CHECK(what.starts_with("the game's output stage holds") || notes == 2);
+        SEQLIB_CHECK(what.find("8-bit rounding") == std::string::npos);
+    }
 }
 
 // A song whose volume plays a voice above unity gain converts with every level lower by one constant: the voice at its

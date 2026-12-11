@@ -125,11 +125,7 @@ Sequencer::Sequencer(const Rom& rom, const DriverInfo& info, int song)
     // The buffer has room for as many frames' parts as fit in it. A song whose header sets the reverb sets it for the
     // mixer. The game's code can set it before the start too. m4aMPlayVolumeControl gives each track a quarter of the
     // player's volume.
-    if (info.samples_per_frame > 0)
-    {
-        dma_period_ = uint8_t(std::min<uint32_t>(kPcmBufferSize / uint32_t(info.samples_per_frame), 255));
-    }
-
+    dma_period_ = uint8_t(DmaPeriod(info));
     reverb_ = uint8_t(info.reverb);
     vol_x_ = uint8_t(SongVolume(info, song) / 4);
     if (!ReadSong(rom, info, song, header_))

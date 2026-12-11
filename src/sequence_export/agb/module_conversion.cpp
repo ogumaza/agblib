@@ -233,7 +233,8 @@ void ReportModuleTimes(const ModuleRun& run, const ModuleTiming& timing, SongRep
 }
 
 std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string& about, const ModuleRun& run,
-                                     const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes)
+                                     const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes,
+                                     const ModuleReverb& reverb)
 {
     // Each channel has a MIDI channel of its own.
     std::vector<int> channels(notes.size());
@@ -243,7 +244,43 @@ std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string
     }
 
     return ntdlib::sequence_export::steps::ModuleMidiBytes(title, about, run.plan, timing, timing.rows, timing.steps,
-                                                           notes, channels, {}, nullptr);
+                                                           notes, channels, {}, nullptr, reverb);
+}
+
+ModuleReverb EchoReverb(const ModuleEcho& echo, const ModuleRun& run, const ModuleTiming& timing,
+                        const std::vector<std::vector<ModuleNote>>& notes, SongReport& report)
+{
+    // The notes that the MIDI file writes, on the channels that send.
+    ntdlib::sequence_export::steps::ReverbSends sends;
+    for (size_t c = 0; c < notes.size() && c < echo.sends.size(); c++)
+    {
+        if (echo.sends[c] <= 0)
+        {
+            continue;
+        }
+
+        for (const ModuleNote& n : notes[c])
+        {
+            if (timing.steps[n.on] < timing.steps[n.off])
+            {
+                sends.sum += echo.sends[c];
+                sends.notes++;
+            }
+        }
+    }
+
+    std::vector<ReverbTime> times;
+    if (echo.seconds)
+    {
+        times.push_back({.seconds = *echo.seconds});
+    }
+
+    ModuleReverb reverb;
+    reverb.sends = echo.sends;
+    reverb.times =
+        EchoTimes(echo.name, sends, std::move(times), timing.rows[run.plan.end], report, echo.rounds_to_bytes);
+
+    return reverb;
 }
 
 bool WriteModuleFiles(const std::string& stem, std::vector<uint8_t> midi, const Sf2File* soundfont, SongReport& report,

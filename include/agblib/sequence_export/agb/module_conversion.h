@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -24,6 +26,7 @@
 
 #include "agblib/agb/rom.h"
 #include "agblib/agb/song_plan.h"
+#include "agblib/sequence_export/agb/echo_times.h"
 #include "agblib/sequence_export/agb/midi.h"
 #include "agblib/sequence_export/agb/module_bars.h"
 #include "agblib/sequence_export/agb/settings.h"
@@ -349,9 +352,29 @@ void ReportModuleTimes(const ModuleRun& run, const ModuleTiming& timing, SongRep
 // Writes the conductor track of a module's MIDI file (ntdlib's steps).
 using ntdlib::sequence_export::steps::WriteModuleConductor;
 
-// The MIDI file's bytes: a conductor track with the tempo map, then a track for each channel that plays notes.
+// The reverb sends and times of a module's MIDI file (ntdlib's steps).
+using ntdlib::sequence_export::steps::ModuleReverb;
+
+// The MIDI file's bytes: a conductor track with the tempo map and `reverb`'s times, then a track for each channel that
+// plays notes, with its send of `reverb`.
 std::vector<uint8_t> ModuleMidiBytes(const std::string& title, const std::string& about, const ModuleRun& run,
-                                     const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes);
+                                     const ModuleTiming& timing, const std::vector<std::vector<ModuleNote>>& notes,
+                                     const ModuleReverb& reverb = {});
+
+// An echo that a song's channels send to: its name for the approximations, the CC91 of each channel by its place in
+// the song (0 past the list), and its reverb time where a run of its float form gives one.
+struct ModuleEcho
+{
+    std::string name;
+    std::vector<int> sends;
+    std::optional<double> seconds;
+    bool rounds_to_bytes = true; // EchoTimes()
+};
+
+// Returns the reverb of a module's MIDI file whose channels send to `echo`: the sends, and the times of EchoTimes(),
+// which adds the approximations to `report`. A note sends where its channel does and it lasts a MIDI tick or more.
+ModuleReverb EchoReverb(const ModuleEcho& echo, const ModuleRun& run, const ModuleTiming& timing,
+                        const std::vector<std::vector<ModuleNote>>& notes, SongReport& report);
 
 // The instruments of the conversions of modules (ntdlib's steps). The drivers name their samples with
 // kModuleSampleDigits digits and build an Sf2File.
@@ -377,11 +400,13 @@ struct ModuleSongFiles
 // (where the song is in the image), then the program. If `shared` is supplied, the song's instruments go into it;
 // otherwise a SoundFont of them is written next to the MIDI file. With `files`, the files' bytes go there instead of to
 // files, and the report names no paths. `Instruments` has the methods `int Program(const Sample&, int number)` and
-// `Sf2File Build(const Rom&) const`.
+// `Sf2File Build(const Rom&) const`. `echo()`, where given, returns the echo that the song's channels send to, once the
+// run that the files take is known (EchoReverb()).
 template <typename Instruments, typename Simulate>
 SongReport RunModuleConversion(const agblib::agb::Rom& rom, int song, int count, const std::string& source,
                                int root_key, const Simulate& simulate, const ConvertSettings& settings,
-                               Instruments* shared, bool write, ModuleSongFiles* files)
+                               Instruments* shared, bool write, ModuleSongFiles* files,
+                               const std::function<std::optional<ModuleEcho>()>& echo = nullptr)
 {
     SongReport report;
     Instruments song_instruments;
@@ -395,6 +420,15 @@ SongReport RunModuleConversion(const agblib::agb::Rom& rom, int song, int count,
 
     const ModuleTiming timing = MakeModuleTiming(sim);
     ReportModuleTimes(sim, timing, report);
+    ModuleReverb reverb;
+    if (echo)
+    {
+        if (const std::optional<ModuleEcho> sent = echo())
+        {
+            reverb = EchoReverb(*sent, sim, timing, notes, report);
+        }
+    }
+
     report.silent = report.tracks == 0;
     if (report.silent || !write)
     {
@@ -418,7 +452,7 @@ SongReport RunModuleConversion(const agblib::agb::Rom& rom, int song, int count,
         soundfont.SetTitle(title);
     }
 
-    if (!WriteModuleFiles(SongStem(settings, number), ModuleMidiBytes(title, about, sim, timing, notes),
+    if (!WriteModuleFiles(SongStem(settings, number), ModuleMidiBytes(title, about, sim, timing, notes, reverb),
                           shared ? nullptr : &soundfont, report, files ? &files->midi : nullptr,
                           files ? &files->sf2 : nullptr))
     {

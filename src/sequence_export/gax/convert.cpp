@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,7 @@ using agblib::sequence_export::agb::FinishModuleSimulation;
 using agblib::sequence_export::agb::kModuleFullLevel;
 using agblib::sequence_export::agb::kModuleMaxSeconds;
 using agblib::sequence_export::agb::MissingSongReport;
+using agblib::sequence_export::agb::ModuleEcho;
 using agblib::sequence_export::agb::ModuleRecorder;
 using agblib::sequence_export::agb::ModuleSimulation;
 using agblib::sequence_export::agb::ModuleVoice;
@@ -72,17 +74,17 @@ using VoiceState = ModuleVoice<PlayedSample>;
 
 using Simulation = ModuleSimulation<VoiceState>;
 
-// What the conversion lists of a run: the notes of the channels that the track mask picks, those of them whose wave
-// moves a window, and those of them on the channels that play into the song's echo. Then the output's samples, and
-// those of them that the output stage held to a byte.
+// What the conversion lists of a run: the notes of the channels that the track mask picks, and those of them whose wave
+// moves a window. Then the output's samples, and those of them that the output stage held to a byte. Then the song's
+// echo, if it has one, and the mixer's rate.
 struct RunNotes
 {
     uint32_t notes = 0;
     uint32_t window_notes = 0;
-    uint32_t echo_channels = 0;
-    uint32_t echo_notes = 0;
     uint64_t samples = 0;
     uint64_t held_samples = 0;
+    std::optional<agblib::gax::EchoSettings> echo;
+    uint32_t rate = 0;
 };
 
 // Returns the first point inside its loop that the mixer reads of a looped wave that starts at `start`, at the mixer's
@@ -323,7 +325,6 @@ void SetNoteWindows(Simulation& sim, uint32_t track_mask, RunNotes& counted)
         const bool picked =
             n.channel < 32 && ((track_mask >> n.channel) & 1) != 0 && sim.steps[n.first].row < sim.plan.end;
         counted.notes += picked ? 1 : 0;
-        counted.echo_notes += picked && n.channel < counted.echo_channels ? 1 : 0;
         if (sim.VoiceAt(n.first, n.channel).sample.window.step == 0)
         {
             continue;
@@ -437,7 +438,8 @@ Simulation Simulate(const Rom& rom, const DriverInfo& info, const Song& song, in
     if (!sim.rows.empty())
     {
         counted = {};
-        counted.echo_channels = player.EchoChannels();
+        counted.echo = player.Echo();
+        counted.rate = player.Rate().rate;
         counted.samples = player.Frames() * player.FrameSamples();
         counted.held_samples = player.HeldSamples();
         SetNoteWindows(sim, track_mask, counted);
@@ -483,8 +485,27 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     std::snprintf(source, sizeof source, "%s at 0x%08X",
                   entry.title.empty() ? "song" : ("\"" + entry.title.substr(0, 80) + "\"").c_str(),
                   unsigned(entry.address));
+
+    // The channels that play into the echo send to it, at the time of its float form.
+    const auto echo = [&counted]() -> std::optional<ModuleEcho>
+    {
+        if (!counted.echo)
+        {
+            return std::nullopt;
+        }
+
+        const uint32_t channels = counted.echo->channels;
+        ModuleEcho sent;
+        sent.name =
+            "the echo of " + (channels == 1 ? std::string("channel 1") : "channels 1 to " + std::to_string(channels));
+        sent.sends.assign(channels, EchoSend(*counted.echo));
+        sent.seconds = EchoSeconds(*counted.echo, counted.rate);
+        sent.rounds_to_bytes = false; // the buffer keeps the mixer's 16-bit sums
+
+        return sent;
+    };
     SongReport report = RunModuleConversion(rom, song, int(info.songs.size()), source, kRootKey, simulate, settings,
-                                            shared, write, files);
+                                            shared, write, files, echo);
     report.address = entry.address;
     report.title = entry.title;
     report.author = entry.author;
@@ -512,14 +533,6 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
                       static_cast<unsigned long long>(counted.held_samples),
                       static_cast<unsigned long long>(counted.samples));
         report.approximations[text] = counted.notes;
-    }
-
-    if (counted.echo_notes != 0)
-    {
-        const std::string channels =
-            counted.echo_channels == 1 ? "channel 1" : "channels 1 to " + std::to_string(counted.echo_channels);
-        report.approximations["the files leave out the echo of " + channels +
-                              ": no MIDI message or SoundFont generator sets an echo"] = counted.echo_notes;
     }
 
     if (counted.window_notes != 0)

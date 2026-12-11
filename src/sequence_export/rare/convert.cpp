@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/midi/encoder.h"
 #include "seqlib/midi/performance.h"
 
 #include "agblib/sequence_export/agb/module_conversion.h"
@@ -32,12 +33,12 @@ namespace
 constexpr int kMaxListedCommands = 200000;
 
 // Returns the General MIDI 2 Controller Destination Setting message (MMA CA-022) for MIDI channel `ch`: a universal
-// real time message (7F) to every device (7F), of the Controller Destination Setting (09) for polyphonic key pressure
-// (02), on the channel, that sets amplitude control (02) to a range of 0. A key's notes then play at their full level
-// at pressure 0 and fall silent at 127.
+// real time message to every device, of the Controller Destination Setting (09) for polyphonic key pressure (02), on
+// the channel, that sets amplitude control (02) to a range of 0. A key's notes then play at their full level at
+// pressure 0 and fall silent at 127.
 std::vector<uint8_t> KeyPressureMuteMessage(int ch)
 {
-    return {0xF0, 0x7F, 0x7F, 0x09, 0x02, uint8_t(ch), 0x02, 0x00, 0xF7};
+    return seqlib::midi::UniversalRealTime(0x09, 0x02, {uint8_t(ch), 0x02, 0x00});
 }
 
 // Writes a channel's settings at the start: the driver's volume (unless the tune sets one at the start), no pan or

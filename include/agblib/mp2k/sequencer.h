@@ -20,6 +20,7 @@
 #include "agblib/agb/gba.h"
 #include "agblib/agb/rom.h"
 #include "agblib/mp2k/driver.h"
+#include "agblib/mp2k/enhanced_reverb.h"
 #include "agblib/mp2k/song.h"
 
 namespace agblib::mp2k
@@ -660,8 +661,7 @@ private:
     bool enhanced_frames_ = true;
     std::vector<EnhancedChannel> enhanced_channels_ = std::vector<EnhancedChannel>(kChannelCount);
     std::vector<float> enhanced_out_;     // the frame's output: the right side, then the left
-    std::vector<float> enhanced_history_; // the console's buffer of parts, in floats: the right side's, then the left's
-    std::vector<float> enhanced_echo_;    // Camelot's echo for the next frame: the right side, then the left
+    EnhancedReverb enhanced_reverb_;
     std::map<uint32_t, std::shared_ptr<const std::vector<float>>> camelot_step_points_; // by the sample's address
 
     uint8_t c15_ = 0; // the PSG envelopes' frame counter, 14 down to 0

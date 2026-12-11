@@ -10,6 +10,7 @@
 #include <array>
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 
 #include "agblib/agb/rom.h"
 #include "agblib/gax/driver.h"
+#include "agblib/gax/echo_line.h"
 #include "agblib/gax/song.h"
 
 namespace agblib::gax
@@ -216,6 +218,9 @@ public:
     // Returns the count of channels that play into the song's echo, from the first, or 0 for a song without an echo.
     uint32_t EchoChannels() const;
 
+    // Returns the settings of the song's echo, or none for a song without an echo.
+    std::optional<EchoSettings> Echo() const;
+
     // Returns the bits that the driver drops from a channel's volume before the mixer: 0 for a song's volume up to
     // kSongVolume, 1 up to twice that, and 2 above. The builds before 3.0 drop none.
     int VolumeShift() const;
@@ -233,16 +238,12 @@ public:
     uint32_t Unmodelled() const;
 
 private:
-    // The echo: its buffer of the mix, which the driver keeps as halfwords, and its taps, in halfwords back from the
-    // place that the next sample writes.
-    struct Echo
+    // The echo: its settings, and its line of the mix, which the driver keeps as halfwords.
+    struct EchoState
     {
         bool on = false;
-        uint32_t channels = 0; // the channels that play into the echo
-        std::vector<uint16_t> buffer;
-        uint32_t place = 0;
-        std::array<uint32_t, kEchoTaps> delays = {};
-        std::array<int32_t, kEchoTaps> levels = {};
+        EchoSettings settings;
+        EchoLine line;
     };
 
     // The arguments of the driver's routines that mix a voice: the address that the place counts from, the place in
@@ -375,7 +376,7 @@ private:
     uint16_t mix_volume_ = 0;
     std::vector<int8_t> output_;
     uint64_t held_samples_ = 0;
-    Echo echo_;
+    EchoState echo_;
 
     // Before 3.0: the channel that the frame mixes first writes the sums in place of adding to them. The count of
     // channels that the mixer runs, and the output's gain.

@@ -12,6 +12,7 @@
 #include "ntdlib/wave/sinc.h"
 
 #include "agblib/agb/gba.h"
+#include "agblib/rd1/echo.h"
 
 namespace agblib::rd1
 {
@@ -171,6 +172,53 @@ void EnhancedMix::Frame(const std::vector<MixVoice>& voices, const MixSettings& 
     }
 
     written_ += n;
+}
+
+void EnhancedMix::AddToFrame(size_t i, float value)
+{
+    for (size_t side = 0; side < 2; side++)
+    {
+        float& x = out_[side][i];
+        x += value;
+        std::vector<float>& line = history_[side];
+        line[size_t((written_ - out_[side].size() + i) % line.size())] = std::fabs(x) < kSilence ? 0.0f : x;
+    }
+}
+
+std::vector<std::vector<double>> EchoResponse(const MixSettings& settings, uint32_t period, double seconds,
+                                              float impulse)
+{
+    // The console's samples of each frame, from the cycles that the frames have taken so far. The empty first frame
+    // takes as many as the longest: the history then has its length from the start. A longer frame would make it
+    // longer, and clear it.
+    const Rom rom;
+    EnhancedMix mix(rom, period, 0);
+    const auto frames = static_cast<uint64_t>(seconds * agb::kFrameRate) + 1;
+    std::vector<std::vector<double>> output(2);
+    for (uint64_t f = 0; f <= frames; f++)
+    {
+        uint64_t samples = (f + 1) * agb::kFrameCycles / period - f * agb::kFrameCycles / period;
+        if (f == 0)
+        {
+            samples = agb::kFrameCycles / period + 1;
+        }
+
+        mix.Frame({}, settings, size_t(samples), true);
+        for (size_t side = 0; side < 2; side++)
+        {
+            if (f >= 1)
+            {
+                output[side].insert(output[side].end(), mix.Out()[side].begin(), mix.Out()[side].end());
+            }
+        }
+
+        if (f == 1)
+        {
+            mix.AddToFrame(0, impulse);
+        }
+    }
+
+    return output;
 }
 
 void EnhancedMix::MixVoiceInto(const MixVoice& voice, const MixSettings& settings, size_t samples,

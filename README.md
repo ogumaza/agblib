@@ -66,8 +66,8 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::gax_game` | A game's copy of the GAX Sound Engine, run on `agblib::agb_system`: the game's start-up copies, the library's set-up with a song, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::am3_game` | A game's copy of am3's movie player, run on `agblib::agb_system`: play's calls, made one by one as the game's play makes them, with the player's tick at each vertical blank wherever play waits for a frame's time. It plays a movie's sound into the ring in the work memory |
 | `agblib::sequence_export_agb` | What the conversions of the GBA's drivers share: the settings of a conversion and the names of its files, the SoundFont and MIDI writers on seqlib, the SFZ files made from a song's SoundFont, the banks of a song's programs, the stages that the conversions of modules share, the events of a performance for an editor, and the Game Boy PSG's voices and samples. It links `agblib::agb` and `ntdlib::sequence_export_steps` |
-| `agblib::sequence_export_mp2k` | Conversion of MP2K's songs to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::mp2k` |
-| `agblib::sequence_export_konami` | Conversion of the songs of Konami's driver to MIDI and SoundFont 2 files, and in memory to SFZ files too. It links `agblib::sequence_export_agb` and `agblib::konami` |
+| `agblib::sequence_export_mp2k` | Conversion of MP2K's songs to MIDI and SoundFont 2 files, with the General MIDI 2 reverb time of the reverb or the echo. It links `agblib::sequence_export_agb` and `agblib::mp2k` |
+| `agblib::sequence_export_konami` | Conversion of the songs of Konami's driver to MIDI and SoundFont 2 files, with the General MIDI 2 reverb time of the echo, and in memory to SFZ files too. It links `agblib::sequence_export_agb` and `agblib::konami` |
 | `agblib::sequence_export_rare` | Conversion of the tunes of Rare's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::rare` |
 | `agblib::sequence_export_quintet` | Conversion of the songs of Quintet's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::quintet` |
 | `agblib::sequence_export_krawall` | Conversion of a ROM's Krawall modules to MIDI and SoundFont 2 files, on the GBA's mixer. It links `agblib::sequence_export_agb`, `agblib::krawall` and `ntdlib::sequence_export_krawall` |
@@ -79,8 +79,8 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::sequence_export_frontline_mod` | Conversion of the songs of Frontline Studios' MOD player to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::frontline_mod` |
 | `agblib::sequence_export_frontline_xm` | Conversion of the songs of Frontline Studios' XM-like player to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::frontline_xm` |
 | `agblib::sequence_export_engine_software` | Conversion of the songs of Engine Software's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::engine_software` |
-| `agblib::sequence_export_gax` | Conversion of the songs of Shin'en's GAX Sound Engine to MIDI and SoundFont 2 files. A wave whose window moves converts to a sample for each pitch that starts a note. It links `agblib::sequence_export_agb` and `agblib::gax` |
-| `agblib::sequence_export_rd1` | Conversion of the songs of Nintendo R&D1's driver to MIDI and SoundFont 2 files, and the songs' performances for an editor. It links `agblib::sequence_export_agb` and `agblib::rd1` |
+| `agblib::sequence_export_gax` | Conversion of the songs of Shin'en's GAX Sound Engine to MIDI and SoundFont 2 files, with a reverb send and the General MIDI 2 reverb time of a song's echo. A wave whose window moves converts to a sample for each pitch that starts a note. It links `agblib::sequence_export_agb` and `agblib::gax` |
+| `agblib::sequence_export_rd1` | Conversion of the songs of Nintendo R&D1's driver to MIDI and SoundFont 2 files, with the General MIDI 2 reverb time of the mixer's echo, and the songs' performances for an editor. It links `agblib::sequence_export_agb` and `agblib::rd1`, and `agblib::rd1_player` for the echo |
 | `agblib::sequence_export_alphadream` | Conversion of the songs of AlphaDream's driver to MIDI and SoundFont 2 files, on a model of the driver that plays a song frame by frame, and the record of a song's performance: its stretches, the command behind each note and the changes of its mix. It links `agblib::sequence_export_agb` and `agblib::alphadream` |
 
 `agblib::testing` contains builders of small synthetic GBA cartridges with each driver's songs, for unit tests. It links
@@ -88,7 +88,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 
 ## Building
 
-agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 10.6 or later. ntdlib is a Git submodule at
+agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 10.7 or later. ntdlib is a Git submodule at
 `externals/ntdlib`. Clone with `git clone --recurse-submodules`, or run `git submodule update --init --recursive` in an
 existing clone. The ntdlib submodule contains xsflib as a submodule, and xsflib contains seqlib.
 

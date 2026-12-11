@@ -169,40 +169,8 @@ void Output::Impl::MixEnhancedVoice(int voice, float* a, float* b, std::array<fl
 
 void Output::Impl::MixEnhancedBus(int bus, const OutputEcho& e)
 {
-    // A delay of no blocks reads the line's oldest block: the line's whole length.
-    const size_t samples = agb::kEnhancedFrameSamples;
-    const uint32_t blocks = e.delay_blocks ? e.delay_blocks : 256;
-    const uint64_t delay = (uint64_t(blocks) * block_cycles * samples + agb::kFrameCycles / 2) / agb::kFrameCycles;
-    std::vector<float>& line = enhanced->lines[size_t(bus)];
-    const size_t length = enhanced->line_samples;
-    size_t write = enhanced->line_position[size_t(bus)];
-    const float feedback = float(e.feedback) / 256.0f;
-    float* out_a = enhanced->out.data();
-    float* out_b = out_a + samples;
-    const float* in_a = enhanced->inputs[size_t(bus)].data();
-    const float* in_b = in_a + samples;
-    const auto keep = [](float value)
-    {
-        return std::fabs(value) < 1.0f / 65536.0f ? 0.0f : value;
-    };
-
-    for (size_t i = 0; i < samples; i++)
-    {
-        const size_t read = (write + length - size_t(delay)) % length;
-        const float a = line[read] * feedback + in_a[i];
-        const float b = line[length + read] * feedback + in_b[i];
-        if (echo_heard)
-        {
-            line[write] = keep(a);
-            line[length + write] = keep(b);
-        }
-
-        out_a[i] += a;
-        out_b[i] += b;
-        write = (write + 1) % length;
-    }
-
-    enhanced->line_position[size_t(bus)] = write;
+    enhanced->lines[size_t(bus)].Mix(EnhancedEchoDelay(e.delay_blocks, block_cycles), e.feedback,
+                                     enhanced->inputs[size_t(bus)], enhanced->out, echo_heard);
 }
 
 void Output::Impl::MixEnhanced()

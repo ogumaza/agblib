@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "agblib/konami/output.h"
+#include "agblib/sequence_export/agb/echo_times.h"
 #include "convert_internal.h"
 #include "convert_presets.h"
 #include "convert_tracks.h"
@@ -27,14 +29,21 @@ namespace agblib::sequence_export::konami
 namespace
 {
 
+using agblib::konami::Output;
+using agblib::konami::OutputEcho;
+using agblib::sequence_export::agb::EchoTimes;
+using agblib::sequence_export::agb::ReverbTime;
+
 constexpr int kVelocity = 127; // every note's velocity. CC11 sets the loudness (see LevelsToControllers()).
 
-// Writes the conductor track: the title and the tempo map, the game and song it's from, its loop, and the driver's echo
-// settings. MIDI can't express the echo. `named` follows the song's number: a space and the version's name, or nothing.
-// `ticks` gives the grid's tempos and the ticks of frames. The track's events at tick 0 come in another order than
-// WriteBeatConductor()'s. That function would change the files.
+// Writes the conductor track: the title and the tempo map, the game and song it's from, the reverb times of the
+// driver's echo (`reverb_times`), its loop, and the echo's settings. MIDI can't express the echo itself. `named`
+// follows the song's number: a space and the version's name, or nothing. `ticks` gives the grid's tempos and the ticks
+// of frames. The track's events at tick 0 come in another order than WriteBeatConductor()'s. That function would change
+// the files.
 void WriteConductor(MidiTrack& conductor, const std::string& title, const std::string& named, const BeatTicks& ticks,
-                    const Rom& rom, const DriverInfo& info, int song, const Simulation& sim, const char* program)
+                    const Rom& rom, const DriverInfo& info, int song, const Simulation& sim, const char* program,
+                    const std::vector<ReverbTime>& reverb_times)
 {
     conductor.Name(title);
     for (const BeatGrid::Tempo& t : ticks.Grid().Tempos())
@@ -50,14 +59,21 @@ void WriteConductor(MidiTrack& conductor, const std::string& title, const std::s
     std::snprintf(text, sizeof text, "%s (%s) song %d%s, sequence data at 0x%08X, converted by %s", rom.Title().c_str(),
                   rom.GameCode().c_str(), song, named.c_str(), h.base, program);
     conductor.Meta(0, 0x01, text);
+    std::optional<seqlib::midi::Performance::Loop> loop;
+    if (sim.loop_end >= 0)
+    {
+        loop = seqlib::midi::Performance::Loop{ticks.Marker(sim.loop_start), ticks.Marker(sim.loop_end)};
+    }
+
+    conductor.ReverbTimes(reverb_times, loop);
 
     // The beat's tempo at the loop's start is given again after the marker. The loop's end can have another tempo. A
     // player that keeps its tempo when it jumps back would otherwise play the loop's start at that tempo.
-    if (sim.loop_end >= 0)
+    if (loop)
     {
-        conductor.Meta(ticks.Marker(sim.loop_start), 0x06, "loopStart");
-        conductor.Meta(ticks.Marker(sim.loop_end), 0x06, "loopEnd");
-        conductor.RepeatTempo(ticks.Marker(sim.loop_start));
+        conductor.Meta(loop->start, 0x06, "loopStart");
+        conductor.Meta(loop->end, 0x06, "loopEnd");
+        conductor.RepeatTempo(loop->start);
     }
 
     int last_fb = -1, last_delay = -1;
@@ -463,6 +479,68 @@ Request RequestOf(const DriverInfo& info, int song, size_t version)
 
 // Converts a song, writing its files if `write` is set. With `files`, the files' bytes go there instead, and the report
 // names no paths.
+// Returns the sends of the tracks' notes to bus 0's echo: each note's CC91 as it starts.
+ntdlib::sequence_export::steps::ReverbSends EchoSends(const std::array<std::vector<Event>, kTracks>& events,
+                                                      const Usage& usage)
+{
+    ntdlib::sequence_export::steps::ReverbSends sends;
+    for (int t = 0; t < kTracks; t++)
+    {
+        int echo = 0;
+        for (const Event& e : events[size_t(t)])
+        {
+            if (e.type == Event::kEcho)
+            {
+                echo = e.echo;
+            }
+            else if (e.type == Event::kNoteOn && echo > 0 && usage.used[size_t(t)])
+            {
+                sends.sum += echo;
+                sends.notes++;
+            }
+        }
+    }
+
+    return sends;
+}
+
+// Returns the reverb times of bus 0's echo in the song's first `frames` frames, at the ticks of `ticks`: the times of
+// the feedback and the delay that the output stage gives the bus (EchoSeconds()). The output stage moves the feedback
+// to a new setting in steps over a few frames, and the time follows once it gets there, as CC91 follows the setting. A
+// frame without a feedback adds no time. A revision whose output stage the model doesn't find gets none.
+std::vector<ReverbTime> EchoTimesOf(const Rom& rom, const DriverInfo& info, int song, const Request& request,
+                                    uint32_t frames, const BeatTicks& ticks)
+{
+    std::vector<ReverbTime> times;
+    try
+    {
+        Output output(rom, info);
+        output.Play(song, request);
+        std::optional<std::pair<uint8_t, uint8_t>> last;
+        for (uint32_t f = 0; f < frames && output.Frame(); f++)
+        {
+            const OutputEcho& e = output.Echo(0);
+            const std::pair<uint8_t, uint8_t> now = {e.feedback, e.delay_blocks};
+            if (e.feedback == 0 || e.feedback != e.feedback_goal || now == last)
+            {
+                continue;
+            }
+
+            last = now;
+            if (const std::optional<double> seconds = EchoSeconds(info, e.feedback, e.delay_blocks))
+            {
+                times.push_back({.tick = ticks.Song(f), .seconds = *seconds});
+            }
+        }
+    }
+    catch (const std::runtime_error&)
+    {
+        times.clear();
+    }
+
+    return times;
+}
+
 SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSettings& settings,
                SoundfontBuilder* shared, bool write, SongFiles* files = nullptr)
 {
@@ -545,7 +623,10 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     MidiFile midi(kBeatQuarterTicks);
     const std::string named = versions[version].name.empty() ? "" : " " + versions[version].name;
     const std::string title = rom.Title() + " #" + number + named;
-    WriteConductor(midi.AddTrack(), title, named, ticks, rom, info, song, sim, settings.program.c_str());
+    const std::vector<ReverbTime> reverb_times =
+        EchoTimes("the echo of bus 0", EchoSends(events, usage),
+                  EchoTimesOf(rom, info, song, request, end_frame, ticks), end_tick, report);
+    WriteConductor(midi.AddTrack(), title, named, ticks, rom, info, song, sim, settings.program.c_str(), reverb_times);
 
     std::vector<SfzTrack> sfz_tracks;
     const LevelLaw law = LevelLawOf(settings, kFifoLevel);

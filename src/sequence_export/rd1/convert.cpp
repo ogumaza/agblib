@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "agblib/agb/song_plan.h"
 #include "agblib/rd1/driver.h"
 #include "agblib/rd1/sequencer.h"
+#include "agblib/sequence_export/agb/echo_times.h"
 #include "agblib/sequence_export/agb/midi.h"
 #include "agblib/sequence_export/agb/psg.h"
 #include "agblib/sequence_export/agb/settings.h"
@@ -58,6 +60,7 @@ using agblib::rd1::TrackRead;
 using agblib::sequence_export::agb::BendRangeFor;
 using agblib::sequence_export::agb::BendValue;
 using agblib::sequence_export::agb::ConvertSettings;
+using agblib::sequence_export::agb::EchoTimes;
 using agblib::sequence_export::agb::kSmallBend;
 using agblib::sequence_export::agb::LevelsToControllers;
 using agblib::sequence_export::agb::MelodicChannel;
@@ -66,6 +69,7 @@ using agblib::sequence_export::agb::MidiTrack;
 using agblib::sequence_export::agb::PsgModel;
 using agblib::sequence_export::agb::PsgRegisters;
 using agblib::sequence_export::agb::PsgSemitones;
+using agblib::sequence_export::agb::ReverbTime;
 using agblib::sequence_export::agb::Sf2File;
 using agblib::sequence_export::agb::SongNumber;
 using agblib::sequence_export::agb::SongReport;
@@ -1217,7 +1221,8 @@ void WriteChannel(MidiTrack& mt, int c, int midi_channel, const std::vector<Note
 // Writes the MIDI file: a conductor track with the tempo map and the loop's markers, then a track for each channel that
 // plays notes.
 bool WriteMidi(const std::string& path, const std::string& title, const std::string& about, const Simulation& sim,
-               const SongRecord& record, const std::vector<Note>& notes, bool frame_timing, std::string& error)
+               const SongRecord& record, const std::vector<Note>& notes, bool frame_timing,
+               const std::vector<ReverbTime>& reverb_times, std::string& error)
 {
     const Ticks ticks(sim, frame_timing);
     const uint32_t end = std::max<uint32_t>(ticks.Of(sim.end, sim.end_frame), 1);
@@ -1240,11 +1245,18 @@ bool WriteMidi(const std::string& path, const std::string& title, const std::str
     }
 
     const uint32_t loop_start = sim.loops ? ticks.Of(sim.loop_start, sim.loop_start_frame) : 0;
+    std::optional<seqlib::midi::Performance::Loop> loop;
     if (sim.loops)
     {
-        conductor.Meta(loop_start, 0x06, "loopStart");
-        conductor.Meta(ticks.Of(sim.loop_end, sim.loop_end_frame), 0x06, "loopEnd");
-        conductor.RepeatTempo(loop_start);
+        loop = seqlib::midi::Performance::Loop{loop_start, ticks.Of(sim.loop_end, sim.loop_end_frame)};
+    }
+
+    conductor.ReverbTimes(reverb_times, loop);
+    if (loop)
+    {
+        conductor.Meta(loop->start, 0x06, "loopStart");
+        conductor.Meta(loop->end, 0x06, "loopEnd");
+        conductor.RepeatTempo(loop->start);
     }
 
     conductor.SetEnd(end);
@@ -1316,9 +1328,32 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
                   rom.GameCode().c_str(), song, record.name.c_str(), unsigned(record.midi), settings.program.c_str());
     const std::string stem = SongStem(settings, number);
 
+    // The reverb time of the mixer's echo. The PSG's notes don't pass through it.
+    ntdlib::sequence_export::steps::ReverbSends sends;
+    for (const Note& n : notes)
+    {
+        if (sim.echo > 0 && n.part.kind != InstrumentKind::kPsg)
+        {
+            sends.sum += sim.echo;
+            sends.notes++;
+        }
+    }
+
+    std::vector<ReverbTime> times;
+    if (sends.notes > 0)
+    {
+        if (const std::optional<double> seconds = EchoSeconds(rom, info))
+        {
+            times.push_back({.seconds = *seconds});
+        }
+    }
+
+    const uint32_t last_tick = Ticks(sim, settings.frame_timing).Of(sim.end, sim.end_frame);
+    const std::vector<ReverbTime> reverb_times = EchoTimes("the mixer's echo", sends, times, last_tick, report);
+
     std::string error;
     report.midi_path = stem + ".mid";
-    if (!WriteMidi(report.midi_path, title, about, sim, record, notes, settings.frame_timing, error))
+    if (!WriteMidi(report.midi_path, title, about, sim, record, notes, settings.frame_timing, reverb_times, error))
     {
         report.warnings.push_back(error);
         return report;

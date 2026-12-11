@@ -23,6 +23,7 @@
 #include "agblib/agb/gba.h"
 #include "agblib/agb/rom.h"
 #include "agblib/konami/driver.h"
+#include "agblib/konami/echo_line.h"
 #include "agblib/konami/output.h"
 #include "agblib/konami/sequencer.h"
 
@@ -39,7 +40,7 @@ constexpr uint32_t kWorkBytes = 2 * kLineBytes;
 constexpr uint8_t kFifoVoicePending = 0x40;
 constexpr uint8_t kFifoVoiceSampleRate = 0x20;
 
-constexpr int kBlock = 16; // a block's samples
+constexpr int kBlock = int(kBlockPoints); // a block's samples
 constexpr int kEchoBuses = 3;
 
 // The ring that a ring mixer fills for each FIFO, and its voices for each FIFO.
@@ -188,9 +189,7 @@ struct Enhanced
     std::vector<EnhancedVoice> voices;
     std::vector<float> out;                   // the frame's output: FIFO A's, then FIFO B's
     std::array<std::vector<float>, 2> inputs; // each of the first two buses' input for the frame: FIFO A's, then B's
-    std::array<std::vector<float>, 2> lines;  // each bus's delay line: FIFO A's samples, then FIFO B's
-    std::array<size_t, 2> line_position{};    // each line's next sample to write
-    size_t line_samples = 0;                  // the samples of each FIFO in a line
+    std::array<EnhancedEchoLine, 2> lines;    // each bus's delay line
     std::vector<std::shared_ptr<const DecodedSample>> decoded;
 };
 

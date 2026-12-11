@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -200,7 +201,7 @@ void Player::Frame()
     bool mixed = false;
     for (size_t i = 0; i < channels_.size(); ++i)
     {
-        if (echo_.on && i == echo_.channels)
+        if (echo_.on && i == echo_.settings.channels)
         {
             RunEcho();
         }
@@ -209,7 +210,7 @@ void Player::Frame()
         mixed = mixed || channels_[i].sounding;
     }
 
-    if (echo_.on && echo_.channels >= channels_.size())
+    if (echo_.on && echo_.settings.channels >= channels_.size())
     {
         RunEcho();
     }
@@ -280,7 +281,17 @@ uint32_t Player::Passes() const
 
 uint32_t Player::EchoChannels() const
 {
-    return echo_.on ? echo_.channels : 0;
+    return echo_.on ? echo_.settings.channels : 0;
+}
+
+std::optional<EchoSettings> Player::Echo() const
+{
+    if (!echo_.on)
+    {
+        return std::nullopt;
+    }
+
+    return echo_.settings;
 }
 
 int Player::VolumeShift() const

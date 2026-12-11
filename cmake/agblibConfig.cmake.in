@@ -10,9 +10,9 @@ include(CMakeFindDependencyMacro)
 
 set(AGBLIB_SEQUENCE_EXPORT @AGBLIB_SEQUENCE_EXPORT@)
 
-find_dependency(ntdlib 10.6)
+find_dependency(ntdlib 10.7)
 if (AGBLIB_SEQUENCE_EXPORT)
-    find_dependency(seqlib 2.0)
+    find_dependency(seqlib 2.2)
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/agblibTargets.cmake)

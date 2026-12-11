@@ -29,6 +29,7 @@
 #include "agblib/mp2k/driver.h"
 #include "agblib/mp2k/sequencer.h"
 #include "agblib/mp2k/song.h"
+#include "agblib/sequence_export/agb/echo_times.h"
 #include "agblib/sequence_export/agb/midi.h"
 #include "agblib/sequence_export/agb/module_conversion.h"
 #include "agblib/sequence_export/agb/performance_steps.h"
@@ -70,6 +71,7 @@ using agblib::mp2k::SongReverb;
 using agblib::mp2k::Voice;
 using agblib::sequence_export::agb::BankProgram;
 using agblib::sequence_export::agb::ConvertSettings;
+using agblib::sequence_export::agb::EchoTimes;
 using agblib::sequence_export::agb::FixedBendValue;
 using agblib::sequence_export::agb::FullLevelsWarning;
 using agblib::sequence_export::agb::kDrumBank;
@@ -84,6 +86,7 @@ using agblib::sequence_export::agb::MidiTrack;
 using agblib::sequence_export::agb::NoiseClock;
 using agblib::sequence_export::agb::PsgModel;
 using agblib::sequence_export::agb::PsgRegisters;
+using agblib::sequence_export::agb::ReverbTime;
 using agblib::sequence_export::agb::Sf2File;
 using agblib::sequence_export::agb::SongNumber;
 using agblib::sequence_export::agb::SongReport;
@@ -1726,15 +1729,23 @@ SongPlan PlanConversion(const Rom& rom, const DriverInfo& info, int song, const 
 // Adds the conductor track and returns it: the title, the loop markers and the tempo, at the GBA's speed. The driver's
 // tempo is for 60 frames a second.
 MidiTrack& AddConductor(MidiFile& midi, const std::string& title, const std::string& about,
-                        const std::vector<TempoChange>& map, const SongPlan& plan)
+                        const std::vector<TempoChange>& map, const SongPlan& plan,
+                        const std::vector<ReverbTime>& reverb_times)
 {
     MidiTrack& conductor = midi.AddTrack();
     conductor.Name(title);
     conductor.Meta(0, 0x01, about);
+    std::optional<seqlib::midi::Performance::Loop> loop;
     if (plan.loops)
     {
-        conductor.Meta(uint32_t(plan.loop_start), 0x06, "loopStart");
-        conductor.Meta(uint32_t(plan.loop_end), 0x06, "loopEnd");
+        loop = seqlib::midi::Performance::Loop{uint32_t(plan.loop_start), uint32_t(plan.loop_end)};
+    }
+
+    conductor.ReverbTimes(reverb_times, loop);
+    if (loop)
+    {
+        conductor.Meta(loop->start, 0x06, "loopStart");
+        conductor.Meta(loop->end, 0x06, "loopEnd");
     }
     conductor.SetEnd(uint32_t(plan.end));
 
@@ -2198,6 +2209,29 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
         reverb = info.camelot_echo;
     }
 
+    // The reverb time of the reverb or the echo. The PSG's notes don't pass through it.
+    ntdlib::sequence_export::steps::ReverbSends sends;
+    for (const Note& n : collected.notes)
+    {
+        if (reverb > 0 && n.psg == 0 && !n.removed)
+        {
+            sends.sum += reverb;
+            sends.notes++;
+        }
+    }
+
+    std::vector<ReverbTime> times;
+    if (sends.notes > 0)
+    {
+        if (const std::optional<double> seconds = ReverbSeconds(info, reverb))
+        {
+            times.push_back({.seconds = *seconds});
+        }
+    }
+
+    const std::string effect = info.camelot_mixer ? "the mixer's echo" : "the driver's reverb";
+    const std::vector<ReverbTime> reverb_times = EchoTimes(effect, sends, times, uint32_t(plan.end), report);
+
     // The files' names and titles, and the MIDI file's description.
     const std::string number = SongNumber(song, info.song_count);
     const std::string title = rom.Title() + " #" + number;
@@ -2212,7 +2246,8 @@ SongReport Run(const Rom& rom, const DriverInfo& info, int song, const ConvertSe
     const FrameGrid frames = settings.frame_timing ? MakeFrameGrid(sim) : FrameGrid();
     const FrameGrid* framed = settings.frame_timing ? &frames : nullptr;
     MidiFile midi(kTicksPerQuarter);
-    MidiTrack& conductor = AddConductor(midi, title, about, framed ? std::vector<TempoChange>() : map, plan);
+    MidiTrack& conductor =
+        AddConductor(midi, title, about, framed ? std::vector<TempoChange>() : map, plan, reverb_times);
 
     const uint64_t loop_from = LoopFrom(plan, framed);
     const LevelLaw law = LevelLawOf(settings, kMostSides);

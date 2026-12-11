@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 3.1.0 LANGUAGES C CXX)
+project(agblib VERSION 3.2.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -35,14 +35,14 @@ if (NOT TARGET ntdlib::common)
         endif()
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 10.6 REQUIRED)
+        find_package(ntdlib 10.7 REQUIRED)
     endif()
 endif()
 
 # seqlib, for the conversions. A build of agblib alone takes the copy that xsflib adds from its submodule, or finds an
 # installed seqlib.
 if (AGBLIB_SEQUENCE_EXPORT AND NOT TARGET seqlib::seqlib)
-    find_package(seqlib 2.0 REQUIRED)
+    find_package(seqlib 2.2 REQUIRED)
 endif()
 if (AGBLIB_SEQUENCE_EXPORT AND NOT TARGET ntdlib::sequence_export_steps)
     message(FATAL_ERROR "agblib's conversions require ntdlib's shared steps of a conversion. "
@@ -83,10 +83,10 @@ xsflib_add_project_test(agblib agb_apu_enhanced agblib::agb_apu)
 # MusicPlayer2000 (MP2K), the sound driver of Nintendo's GBA SDK: its detection, its songs and voice groups, the decoder
 # and the encoder of its track commands in the form of ntdlib::commands, the cut and the join of a ROM's songs for an
 # editor, and a model of its sequencer. The sequencer reads the commands through the decoder.
-xsflib_add_project_library(agblib mp2k src/mp2k/commands.cpp src/mp2k/driver.cpp src/mp2k/layout.cpp
-                           src/mp2k/sequencer.cpp src/mp2k/sequencer_notes.cpp src/mp2k/sequencer_channels.cpp
-                           src/mp2k/sequencer_enhanced.cpp src/mp2k/sequencer_mixer.cpp src/mp2k/sequencer_camelot.cpp
-                           src/mp2k/sequencer_psg.cpp src/mp2k/song.cpp)
+xsflib_add_project_library(agblib mp2k src/mp2k/commands.cpp src/mp2k/driver.cpp src/mp2k/enhanced_reverb.cpp
+                           src/mp2k/layout.cpp src/mp2k/sequencer.cpp src/mp2k/sequencer_notes.cpp
+                           src/mp2k/sequencer_channels.cpp src/mp2k/sequencer_enhanced.cpp src/mp2k/sequencer_mixer.cpp
+                           src/mp2k/sequencer_camelot.cpp src/mp2k/sequencer_psg.cpp src/mp2k/song.cpp)
 target_link_libraries(agblib_mp2k PUBLIC agblib::agb ntdlib::commands PRIVATE ntdlib::wave)
 # The sequencer's three files, and the mixer's two, each build as one translation unit, in the order of the list. Their
 # functions then compile as before.
@@ -105,10 +105,10 @@ target_link_libraries(agblib_mp2k_player PUBLIC agblib::mp2k agblib::agb_apu)
 # Konami's GBA driver: detection, the commands of each revision, the decoder and the encoder of its track commands in
 # the form of ntdlib::commands, the cut and the join of a ROM's songs for an editor, the sequencer, and the model of the
 # output stage and the mixer.
-xsflib_add_project_library(agblib konami src/konami/commands.cpp src/konami/driver.cpp src/konami/layout.cpp
-                           src/konami/output.cpp src/konami/output_stages.cpp src/konami/output_mixer.cpp
-                           src/konami/output_enhanced.cpp src/konami/pitch.cpp src/konami/seqformat.cpp
-                           src/konami/sequencer.cpp src/konami/sequencer_wct2004.cpp
+xsflib_add_project_library(agblib konami src/konami/commands.cpp src/konami/driver.cpp src/konami/echo_line.cpp
+                           src/konami/layout.cpp src/konami/output.cpp src/konami/output_stages.cpp
+                           src/konami/output_mixer.cpp src/konami/output_enhanced.cpp src/konami/pitch.cpp
+                           src/konami/seqformat.cpp src/konami/sequencer.cpp src/konami/sequencer_wct2004.cpp
                            src/konami/sequencer_dungeon_dice.cpp)
 target_link_libraries(agblib_konami PUBLIC agblib::agb ntdlib::commands PRIVATE ntdlib::wave)
 # The files of the output stage, the mixer and the sequencer build as one translation unit each, in the order of the
@@ -277,8 +277,8 @@ xsflib_add_project_test(agblib engine_software agblib::engine_software)
 
 # Shin'en's GAX Sound Engine: detection of its builds and songs, the readers of the patterns, instruments and waves,
 # and a model of the player of the builds from 3.01 on.
-xsflib_add_project_library(agblib gax src/gax/driver.cpp src/gax/player.cpp src/gax/player_mix.cpp
-    src/gax/routines.cpp src/gax/song.cpp src/gax/tables.cpp)
+xsflib_add_project_library(agblib gax src/gax/driver.cpp src/gax/echo_line.cpp src/gax/player.cpp
+    src/gax/player_mix.cpp src/gax/routines.cpp src/gax/song.cpp src/gax/tables.cpp)
 target_link_libraries(agblib_gax PUBLIC agblib::agb)
 
 # am3's movie player, the player of the movies of Kingdom Hearts: Chain of Memories: detection of the game's set-up of
@@ -384,6 +384,7 @@ if (AGBLIB_SEQUENCE_EXPORT)
     xsflib_add_project_library(agblib sequence_export_agb
         src/sequence_export/agb/beat_grid.cpp
         src/sequence_export/agb/beat_midi.cpp
+        src/sequence_export/agb/echo_times.cpp
         src/sequence_export/agb/module_conversion.cpp
         src/sequence_export/agb/psg.cpp
         src/sequence_export/agb/settings.cpp
@@ -394,11 +395,13 @@ if (AGBLIB_SEQUENCE_EXPORT)
                           PRIVATE ntdlib::common)
     xsflib_add_project_library(agblib sequence_export_mp2k
         src/sequence_export/mp2k/convert.cpp
+        src/sequence_export/mp2k/reverb_time.cpp
         src/sequence_export/mp2k/soundfont.cpp)
     target_link_libraries(agblib_sequence_export_mp2k PUBLIC agblib::sequence_export_agb agblib::mp2k)
     xsflib_add_project_library(agblib sequence_export_konami
         src/sequence_export/konami/convert.cpp
         src/sequence_export/konami/performance.cpp
+        src/sequence_export/konami/reverb_time.cpp
         src/sequence_export/konami/soundfont.cpp)
     target_link_libraries(agblib_sequence_export_konami PUBLIC agblib::sequence_export_agb agblib::konami)
     xsflib_add_project_library(agblib sequence_export_rare
@@ -463,6 +466,7 @@ if (AGBLIB_SEQUENCE_EXPORT)
         agblib::engine_software)
     xsflib_add_project_library(agblib sequence_export_gax
         src/sequence_export/gax/convert.cpp
+        src/sequence_export/gax/reverb_time.cpp
         src/sequence_export/gax/soundfont.cpp)
     target_link_libraries(agblib_sequence_export_gax PUBLIC agblib::sequence_export_agb agblib::gax)
     xsflib_add_project_library(agblib sequence_export_brownie
@@ -478,13 +482,18 @@ if (AGBLIB_SEQUENCE_EXPORT)
     xsflib_add_project_library(agblib sequence_export_rd1
         src/sequence_export/rd1/convert.cpp
         src/sequence_export/rd1/performance.cpp
+        src/sequence_export/rd1/reverb_time.cpp
         src/sequence_export/rd1/soundfont.cpp)
-    target_link_libraries(agblib_sequence_export_rd1 PUBLIC agblib::sequence_export_agb agblib::rd1)
+    target_link_libraries(agblib_sequence_export_rd1 PUBLIC agblib::sequence_export_agb agblib::rd1
+                          PRIVATE agblib::rd1_player)
     xsflib_add_project_test(agblib sequence_export_agb agblib::sequence_export_agb)
     xsflib_add_project_test(agblib mp2k agblib::sequence_export_mp2k agblib::mp2k_player)
     xsflib_add_project_test(agblib mp2k_detection agblib::sequence_export_mp2k agblib::mp2k_player)
     xsflib_add_project_test(agblib mp2k_loops agblib::sequence_export_mp2k agblib::mp2k_player)
     xsflib_add_project_test(agblib mp2k_conversion agblib::sequence_export_mp2k agblib::mp2k_player)
+    xsflib_add_project_test(agblib echo_times agblib::sequence_export_mp2k agblib::mp2k_player
+                            agblib::sequence_export_konami agblib::sequence_export_rd1 agblib::rd1_player
+                            agblib::sequence_export_gax)
     xsflib_add_project_test(agblib mp2k_voice_channels agblib::sequence_export_mp2k agblib::mp2k_player)
     xsflib_add_project_test(agblib mp2k_mixer agblib::sequence_export_mp2k agblib::mp2k_player)
     xsflib_add_project_test(agblib mp2k_builds agblib::sequence_export_mp2k agblib::mp2k_player)

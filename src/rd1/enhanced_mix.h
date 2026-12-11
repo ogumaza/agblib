@@ -57,6 +57,10 @@ public:
     // silent: the voices move on without mixing, and the echo's input is silent too.
     void Frame(const std::vector<MixVoice>& voices, const MixSettings& settings, size_t samples, bool heard);
 
+    // Adds `value` to sample `i` of both FIFOs' samples of the frame, after Frame(). The echo hears it from its delay
+    // on, as it hears a voice.
+    void AddToFrame(size_t i, float value);
+
     // The frame's samples of each FIFO, on the scale of 8-bit samples.
     const std::array<std::vector<float>, 2>& Out() const
     {

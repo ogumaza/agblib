@@ -36,8 +36,7 @@ void Sequencer::StartEnhancedMixing()
     enhanced_ = true;
     enhanced_channels_.assign(channels_.size(), EnhancedChannel{});
     enhanced_out_.assign(2 * size_t(agb::kEnhancedFrameSamples), 0.0f);
-    enhanced_history_.assign(2 * size_t(dma_period_) * agb::kEnhancedFrameSamples, 0.0f);
-    enhanced_echo_.assign(2 * size_t(agb::kEnhancedFrameSamples), 0.0f);
+    enhanced_reverb_ = EnhancedReverb(info_, dma_period_);
 }
 
 std::span<const float> Sequencer::EnhancedRight() const
@@ -65,51 +64,8 @@ void Sequencer::StartEnhancedPart()
 {
     // The part of the frame in the buffer, and in the enhanced mode's history: 0 to the frames that the buffer has room
     // for.
-    const size_t samples = agb::kEnhancedFrameSamples;
-    const size_t parts = dma_period_;
     const size_t part = part_ / (uint32_t(info_.samples_per_frame) * uint32_t(PointsPerMixed()));
-    float* right = enhanced_out_.data();
-    float* left = right + samples;
-
-    // Camelot's sums start with the echo that the last frame worked out.
-    if (info_.camelot_mixer)
-    {
-        std::copy(enhanced_echo_.begin(), enhanced_echo_.end(), enhanced_out_.begin());
-        return;
-    }
-
-    if (!reverb_)
-    {
-        std::fill(enhanced_out_.begin(), enhanced_out_.end(), 0.0f);
-        return;
-    }
-
-    // The reverb reads the parts that the console's reverb reads: the frame's part and the next, from the last pass.
-    const size_t next = (part + 1) % parts;
-    const float* history_right = enhanced_history_.data();
-    const float* history_left = history_right + parts * samples;
-    const float* here_right = history_right + part * samples;
-    const float* here_left = history_left + part * samples;
-    const float* next_right = history_right + next * samples;
-    const float* next_left = history_left + next * samples;
-    if (info_.mono)
-    {
-        const float scale = float(reverb_) / 256.0f;
-        for (size_t i = 0; i < samples; i++)
-        {
-            right[i] = (here_right[i] + next_right[i]) * scale;
-            left[i] = right[i];
-        }
-
-        return;
-    }
-
-    const float scale = float(reverb_) / 512.0f;
-    for (size_t i = 0; i < samples; i++)
-    {
-        right[i] = ((here_right[i] + here_left[i]) + (next_right[i] + next_left[i])) * scale;
-        left[i] = right[i];
-    }
+    enhanced_reverb_.Start(part, reverb_, enhanced_out_);
 }
 
 void Sequencer::MixEnhanced(int index, const Channel& c, const Wave& wave, std::array<float, 2> to, bool starting)
@@ -244,49 +200,13 @@ void Sequencer::MixEnhanced(int index, const Channel& c, const Wave& wave, std::
 void Sequencer::EndEnhancedPart()
 {
     // A frame without the enhanced mode's mixing is silent. The reverb and the echo take it as silence.
-    const size_t samples = agb::kEnhancedFrameSamples;
-    const size_t parts = dma_period_;
     const size_t part = part_ / (uint32_t(info_.samples_per_frame) * uint32_t(PointsPerMixed()));
     if (!enhanced_frames_)
     {
         std::fill(enhanced_out_.begin(), enhanced_out_.end(), 0.0f);
     }
 
-    const float* right = enhanced_out_.data();
-    const float* left = right + samples;
-    float* history_right = enhanced_history_.data();
-    float* history_left = history_right + parts * samples;
-    const auto keep = [](float value)
-    {
-        return std::fabs(value) < 1.0f / 65536.0f ? 0.0f : value;
-    };
-
-    // Camelot's echo for the next frame: from the part of the buffer's frames before this one, before this frame takes
-    // its place, from this frame's right side, and for the left side from the right side camelot_tap points before.
-    if (info_.camelot_mixer)
-    {
-        const size_t tap = samples * size_t(info_.camelot_tap) / size_t(info_.samples_per_frame);
-        const float level = float(info_.camelot_echo);
-        const float cross = float(info_.camelot_cross_echo);
-        const float share = info_.camelot_output_points == 1 ? 1.0f / 4.0f : 1.0f / 4.0f + 1.0f / 512.0f;
-        const float* last_right = history_right + (part + parts - 1) % parts * samples;
-        float* echo_right = enhanced_echo_.data();
-        float* echo_left = echo_right + samples;
-        for (size_t i = 0; i < samples; i++)
-        {
-            const float old_right = history_right[part * samples + i];
-            const float old_left = history_left[part * samples + i];
-            const float delayed = i >= tap ? right[i - tap] : last_right[samples - tap + i];
-            echo_right[i] = keep((level * old_right + cross * old_left) / 128.0f + right[i] * share);
-            echo_left[i] = keep((level * old_left + cross * old_right) / 128.0f + delayed * (1.0f / 4.0f));
-        }
-    }
-
-    for (size_t i = 0; i < samples; i++)
-    {
-        history_right[part * samples + i] = keep(right[i]);
-        history_left[part * samples + i] = keep(info_.mono ? right[i] : left[i]);
-    }
+    enhanced_reverb_.End(part, enhanced_out_);
 }
 
 } // namespace agblib::mp2k

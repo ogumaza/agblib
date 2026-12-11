@@ -121,6 +121,10 @@ int SongChannels(const Rom& rom, const DriverInfo& info, int song);
 // is the full level.
 int SongVolume(const DriverInfo& info, int song);
 
+// Returns the frames whose parts the buffer has room for: kPcmBufferSize over the mixer's points a frame, at most 255,
+// or 0 without the points.
+int DmaPeriod(const DriverInfo& info);
+
 // Returns the music player that plays song `song`. A song whose player number is past the table gets a player of 16
 // tracks.
 Player SongPlayer(const Rom& rom, const DriverInfo& info, int song);

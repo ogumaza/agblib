@@ -667,6 +667,27 @@ void TestEcho()
     SEQLIB_CHECK(player.Unmodelled() == 0);
 }
 
+void TestEchoTooLong()
+{
+    // An echo buffer whose length times the rate passes the driver's signed 32-bit arithmetic, as only a garbled
+    // header gives: the model plays no echo, and names the path that it doesn't follow.
+    Cart cart = LevelCart(0x90, "3.01 (Sep 13 2002)", Silence::kFirstWave);
+    TestSong song = OneChannel({0, 0xB1, 1, 0xFF, 7});
+    SetShortEcho(song);
+    song.echo_length = 0x10000000;
+    cart.PutSong(0, song);
+    const Rom rom = cart.ToRom();
+    Version version;
+    SEQLIB_CHECK(ReadVersion(rom, version));
+
+    const Player player = PlayedFor(rom, 1, FindBuild(version));
+
+    SEQLIB_CHECK(!player.Echo());
+    SEQLIB_CHECK(player.Unmodelled() == 1);
+    SEQLIB_CHECK(player.Warnings().size() == 1 && player.Warnings()[0].find("echo buffer") != std::string::npos);
+    SEQLIB_CHECK(player.Output()[0] == 15 && player.Output()[15] == 15);
+}
+
 void TestFindCopies()
 {
     // A copy of the library: the first instructions of new, init, the interrupt routine, play and channel_volume below
@@ -1207,6 +1228,7 @@ void RunTests()
     TestWaveEndSilence();
     TestOddSampleBits();
     TestEcho();
+    TestEchoTooLong();
     TestFindCopies();
     TestStartSteps();
     TestVolumeRise();

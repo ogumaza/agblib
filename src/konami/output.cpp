@@ -59,8 +59,7 @@ Output::Impl::Impl(const agb::Rom& rom_in, const DriverInfo& info_in) : rom(rom_
     echo_rules.first_delay_blocks = FirstDelayBlocks();
     voices.assign(size_t(voice_count), OutputVoice());
     work.assign(kWorkBytes, 0);
-    const double rate = info.mix_rate > 0 ? info.mix_rate : 21024.0;
-    block_cycles = kBlock * uint32_t(std::lround(double(agb::kSecondCycles) / rate));
+    block_cycles = BlockCycles(info);
 }
 
 uint32_t Output::Impl::FindMixer()
@@ -449,8 +448,7 @@ void Output::Impl::ClearLine(int bus)
         std::fill_n(work.begin() + e.line, kLineBytes, int8_t(0));
         if (enhanced)
         {
-            std::vector<float>& line = enhanced->lines[e.line == 0 ? 0 : 1];
-            std::fill(line.begin(), line.end(), 0.0f);
+            enhanced->lines[e.line == 0 ? 0 : 1].Clear();
         }
     }
 }
@@ -953,12 +951,10 @@ void Output::StartEnhancedMixing()
     e.out.assign(2 * samples, 0.0f);
     if (m.rules.has_echo && m.stage != Stage::kFifo && m.stage != Stage::kRing)
     {
-        // A line contains the console's 256 blocks, and a frame's samples more.
-        e.line_samples = size_t(uint64_t(256) * m.block_cycles * samples / agb::kFrameCycles) + samples + 1;
         for (size_t bus = 0; bus < 2; bus++)
         {
             e.inputs[bus].assign(2 * samples, 0.0f);
-            e.lines[bus].assign(2 * e.line_samples, 0.0f);
+            e.lines[bus] = EnhancedEchoLine(m.block_cycles);
         }
     }
 }
