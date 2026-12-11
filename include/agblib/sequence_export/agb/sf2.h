@@ -105,6 +105,13 @@ using ntdlib::sequence_export::steps::Looped;
 // around the loop.
 void SetCycle(sf2::Sample& out, const std::vector<int16_t>& cycle);
 
+// Returns a sample named `name` of the 16-bit points `data`. The sample plays at `rate` hertz on key `root`. With
+// `loops`, its loop runs from point `loop_start` to the last point, unrolled by seqlib's sf2::UnrollLoop() to
+// sf2::kMinLoop points or more, with sf2::kLoopPadding points after it. A sample without points gets one point of
+// silence.
+sf2::Sample PointsSample(std::vector<int16_t> data, const char* name, uint32_t rate, int root, bool loops,
+                         uint32_t loop_start);
+
 // Returns a sample named `name` of the `count` signed 8-bit points at `points` in `rom`. The sample plays at `rate`
 // hertz on key `root`. With `loops`, its loop runs from point `loop_start` to the last point, unrolled by seqlib's
 // sf2::UnrollLoop() to sf2::kMinLoop points or more, with sf2::kLoopPadding points after it. A sample without points

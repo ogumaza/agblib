@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(agblib VERSION 3.0.0 LANGUAGES C CXX)
+project(agblib VERSION 3.1.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. agblib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -35,7 +35,7 @@ if (NOT TARGET ntdlib::common)
         endif()
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 10.0 REQUIRED)
+        find_package(ntdlib 10.6 REQUIRED)
     endif()
 endif()
 
@@ -275,6 +275,12 @@ xsflib_add_project_library(agblib engine_software src/engine_software/driver.cpp
 target_link_libraries(agblib_engine_software PUBLIC agblib::agb)
 xsflib_add_project_test(agblib engine_software agblib::engine_software)
 
+# Shin'en's GAX Sound Engine: detection of its builds and songs, the readers of the patterns, instruments and waves,
+# and a model of the player of the builds from 3.01 on.
+xsflib_add_project_library(agblib gax src/gax/driver.cpp src/gax/player.cpp src/gax/player_mix.cpp
+    src/gax/routines.cpp src/gax/song.cpp src/gax/tables.cpp)
+target_link_libraries(agblib_gax PUBLIC agblib::agb)
+
 # am3's movie player, the player of the movies of Kingdom Hearts: Chain of Memories: detection of the game's set-up of
 # the player and of its movies.
 xsflib_add_project_library(agblib am3 src/am3/movie.cpp)
@@ -331,6 +337,9 @@ xsflib_add_project_library(agblib frontline_xm_game src/frontline_xm/game_driver
 target_link_libraries(agblib_frontline_xm_game PUBLIC agblib::frontline_xm agblib::agb_system)
 xsflib_add_project_library(agblib engine_software_game src/engine_software/game_driver.cpp)
 target_link_libraries(agblib_engine_software_game PUBLIC agblib::engine_software agblib::agb_system)
+xsflib_add_project_library(agblib gax_game src/gax/game_driver.cpp)
+target_link_libraries(agblib_gax_game PUBLIC agblib::gax agblib::agb_system)
+xsflib_add_project_test(agblib gax agblib::gax_game)
 # krawall::ArchivePlayer: a piece of a ROM with Krawall on the models of the player and the sound hardware.
 xsflib_add_project_library(agblib krawall_player src/krawall/archive_player.cpp)
 target_link_libraries(agblib_krawall_player PUBLIC agblib::krawall agblib::agb_apu)
@@ -452,6 +461,10 @@ if (AGBLIB_SEQUENCE_EXPORT)
         src/sequence_export/engine_software/soundfont.cpp)
     target_link_libraries(agblib_sequence_export_engine_software PUBLIC agblib::sequence_export_agb
         agblib::engine_software)
+    xsflib_add_project_library(agblib sequence_export_gax
+        src/sequence_export/gax/convert.cpp
+        src/sequence_export/gax/soundfont.cpp)
+    target_link_libraries(agblib_sequence_export_gax PUBLIC agblib::sequence_export_agb agblib::gax)
     xsflib_add_project_library(agblib sequence_export_brownie
         src/sequence_export/brownie/convert.cpp
         src/sequence_export/brownie/performance.cpp
@@ -512,6 +525,7 @@ if (AGBLIB_SEQUENCE_EXPORT)
     xsflib_add_project_test(agblib frontline_mod_conversion agblib::sequence_export_frontline_mod)
     xsflib_add_project_test(agblib frontline_xm_conversion agblib::sequence_export_frontline_xm)
     xsflib_add_project_test(agblib engine_software_conversion agblib::sequence_export_engine_software)
+    xsflib_add_project_test(agblib gax_conversion agblib::sequence_export_gax)
 endif()
 
 # The tests that take files supplied on the machine, from a local_tests.cmake in a folder of the source tree, if any.

@@ -558,6 +558,11 @@ bool DetectDriver(const Rom& rom, DriverInfo& info, std::string& error)
         }
 
         info.log.push_back(line);
+        for (size_t s = first; s < info.songs.size(); s++)
+        {
+            info.log.push_back("song " + std::to_string(s) + ": order " + std::to_string(info.songs[s].order) +
+                               ", fade step " + std::to_string(info.songs[s].step));
+        }
     }
 
     return true;

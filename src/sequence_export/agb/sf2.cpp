@@ -159,22 +159,18 @@ void SetCycle(sf2::Sample& out, const std::vector<int16_t>& cycle)
     out.loop_end = uint32_t(2 * cycle.size());
 }
 
-sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t count, const char* name, uint32_t rate,
-                          int root, bool loops, uint32_t loop_start)
+sf2::Sample PointsSample(std::vector<int16_t> data, const char* name, uint32_t rate, int root, bool loops,
+                         uint32_t loop_start)
 {
     sf2::Sample s;
     s.name = name;
     s.sample_rate = rate;
     s.original_key = uint8_t(root);
-    for (uint32_t i = 0; i < count; i++)
-    {
-        s.data.push_back(int16_t(rom.S8(points + i) * 256));
-    }
-
+    s.data = std::move(data);
     if (loops)
     {
         s.loop_start = loop_start;
-        s.loop_end = count;
+        s.loop_end = uint32_t(s.data.size());
         sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
     }
 
@@ -184,6 +180,18 @@ sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t
     }
 
     return s;
+}
+
+sf2::Sample Signed8Sample(const agblib::agb::Rom& rom, uint32_t points, uint32_t count, const char* name, uint32_t rate,
+                          int root, bool loops, uint32_t loop_start)
+{
+    std::vector<int16_t> data;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        data.push_back(int16_t(rom.S8(points + i) * 256));
+    }
+
+    return PointsSample(std::move(data), name, rate, root, loops, loop_start);
 }
 
 std::string AddressName(const char* kind, uint32_t address)

@@ -134,6 +134,8 @@ constexpr double kModuleFullLevel = 128;
 template <typename Played>
 struct ModuleVoice
 {
+    bool operator==(const ModuleVoice&) const = default;
+
     bool playing = false;
     uint32_t starts = 0; // the channel's count of the starts of its sample
     Played sample;       // with the point that the channel plays next as its offset
@@ -277,7 +279,8 @@ std::vector<ModuleNote> MakeModuleNotes(const ModuleSimulation<Voice>& sim, uint
                                                                        start_note);
 }
 
-// MIDI timing. Each row lasts kModuleRowTicks MIDI ticks, and the tempo sets its length.
+// MIDI timing. Each row lasts kModuleRowTicks MIDI ticks, and the tempo sets its length. A row too slow for a tempo
+// event lasts a power of two times as many.
 struct ModuleTiming
 {
     Meter meter;                                       // in MIDI ticks

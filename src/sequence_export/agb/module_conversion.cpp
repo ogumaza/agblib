@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/midi/encoder.h"
+
 #include "agblib/agb/files.h"
 #include "agblib/agb/song_plan.h"
 #include "agblib/sequence_export/agb/midi.h"
@@ -153,21 +155,35 @@ ModuleTiming MakeModuleTiming(const ModuleRun& run)
     };
     const uint32_t usual = std::max_element(lengths.begin(), lengths.end(), fewer)->first;
 
-    // The beat, from the commonest length of row, and the bars.
+    // The beat, from the commonest length of row.
     const std::vector<OrderRun> runs = OrderRuns(rows);
     t.meter = ChooseMeter(t.rows, runs, kModuleRowTicks, double(usual) / run.rate / kModuleRowTicks);
+
+    // A tempo that sets the length of each row. A row too slow for a tempo event gets twice the MIDI ticks, as often as
+    // it takes. The rows' MIDI ticks follow, and the bars.
+    std::vector<uint32_t> row_micros;
+    for (size_t r = 0; r < run.rows.size(); r++)
+    {
+        double micros = double(run.rows[r].samples) / run.rate * t.meter.quarter_ticks / kModuleRowTicks * 1e6;
+        while (micros >= seqlib::midi::meta::kMaxMicrosPerQuarter + 0.5)
+        {
+            micros /= 2;
+            rows[r].row_ticks *= 2;
+        }
+
+        row_micros.push_back(uint32_t(std::lround(micros)));
+        t.rows[r + 1] = t.rows[r] + rows[r].row_ticks;
+    }
+
     t.bars = BarStarts(rows, t.rows, runs, BarTicks(t.meter));
 
-    // A tempo that sets the length of each row.
     uint32_t tempo = 0;
     for (size_t r = 0; r < run.rows.size(); r++)
     {
-        const double seconds = double(run.rows[r].samples) / run.rate * t.meter.quarter_ticks / kModuleRowTicks;
-        const uint32_t micros = uint32_t(std::lround(seconds * 1e6));
-        if (micros != tempo)
+        if (row_micros[r] != tempo)
         {
-            t.tempos.push_back({t.rows[r], micros});
-            tempo = micros;
+            t.tempos.push_back({t.rows[r], row_micros[r]});
+            tempo = row_micros[r];
         }
     }
 
@@ -175,9 +191,10 @@ ModuleTiming MakeModuleTiming(const ModuleRun& run)
     for (const ModuleRunStep& d : run.steps)
     {
         const ModuleRow& row = run.rows[d.row];
+        const uint32_t row_ticks = rows[d.row].row_ticks;
         const uint64_t within = d.time - run.steps[row.step].time;
-        const uint64_t ticks = row.samples ? (within * kModuleRowTicks + row.samples / 2) / row.samples : 0;
-        t.steps.push_back(t.rows[d.row] + uint32_t(std::min<uint64_t>(ticks, kModuleRowTicks)));
+        const uint64_t ticks = row.samples ? (within * row_ticks + row.samples / 2) / row.samples : 0;
+        t.steps.push_back(t.rows[d.row] + uint32_t(std::min<uint64_t>(ticks, row_ticks)));
     }
 
     return t;

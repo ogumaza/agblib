@@ -40,6 +40,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::frontline_mod` | Frontline Studios' MOD player, the older player of the F U H Sound System, the one of Hardcore Pool, Garfield: The Search for Pooky and Games Explosion!: its detection in a ROM by the player's and the mixer's code, the reader of its modules, a table of the games' songs, and a model of its rows, ticks, effects and mixer that writes each frame's bytes for FIFO A as the game's code does |
 | `agblib::frontline_xm` | Frontline Studios' XM-like player, the newer player of the F U H Sound System, the one of Chicken Shoot and Chicken Shoot 2: its detection in a ROM by the player's code, the reader of its modules, a table of the games' songs, and a model of its rows, ticks, effects, volume column and mixer that writes each frame's bytes for FIFO A as the game's code does |
 | `agblib::engine_software` | Engine Software's GBA sound driver, the one of The Santa Clause 3: The Escape Clause, a player of packed modules like FastTracker 2's on a software mixer: its detection in a ROM by the mixer's and the driver's code, with a table of the driver's builds that marks the one that its model follows, the reader of its bank of instruments and songs, and a model of its rows, ticks, effects, envelopes and mono mixer that writes each frame's bytes for FIFO A as the game's code does, with the game's sound manager's start of a song |
+| `agblib::gax` | Shin'en's GAX Sound Engine: its detection in a ROM by its version text and its songs' headers or lists of handlers, the copies of the library in an image and the routines that a game calls, the readers of its patterns, instruments and waves, and a model of the player of the builds from 3.01 on, 2.01D and 2.11 of January 2002, that writes each frame's bytes for FIFO A as the game's code does |
 | `agblib::am3` | am3's movie player, the one of the movies of Kingdom Hearts: Chain of Memories, which decodes each frame's picture and sound from the cartridge and streams the sound to the FIFOs from a ring in the work memory: its detection in a ROM by the game code and the player's code, the routines that the game and the player's play call, the game's set-up of the player, and the movies' headers |
 | `agblib::chain_of_memories` | The stream player of Kingdom Hearts: Chain of Memories, the one of its ending song, which decodes a stream of mono samples from the cartridge to FIFO A: its detection in a ROM by the game code and the player's code, the routines that the game calls, the rate and the words in the work memory, read from the code, and the chain of frames of the stream |
 | `agblib::classic_nes` | The games of the Classic NES Series and the Famicom Mini series, which run a NES program on Nintendo's NES emulator for the GBA: The Legend of Zelda and Zelda II, with the Famicom Disk System's Zelda II in the Famicom Mini series. It has the reader of the emulator's build in a ROM, the start of the game up to its NES program, the files of a disk, the 6502 code that plays one song or effect, and a run of the NES program on ntdlib's 6502, as a cartridge or on the Disk System, with the writes to the NES's sound unit and each song's loop or end. It links `agblib::agb_system` and `ntdlib::mos6502` |
@@ -62,6 +63,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::frontline_mod_game` | A game's copy of Frontline Studios' MOD player and its mixer, run on `agblib::agb_system`: the game's set-up of the mixer, its start of a module at an order, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::frontline_xm_game` | A game's copy of Frontline Studios' XM-like player and its mixer, run on `agblib::agb_system`: the game's set-up, its calls that start a song, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::engine_software_game` | A game's copy of Engine Software's driver and its sound manager, run on `agblib::agb_system`: the manager's set-up, its start of a song or a jingle, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the driver |
+| `agblib::gax_game` | A game's copy of the GAX Sound Engine, run on `agblib::agb_system`: the game's start-up copies, the library's set-up with a song, and its frames, with the bytes that the mixer writes for FIFO A. It's the reference for the model of the player |
 | `agblib::am3_game` | A game's copy of am3's movie player, run on `agblib::agb_system`: play's calls, made one by one as the game's play makes them, with the player's tick at each vertical blank wherever play waits for a frame's time. It plays a movie's sound into the ring in the work memory |
 | `agblib::sequence_export_agb` | What the conversions of the GBA's drivers share: the settings of a conversion and the names of its files, the SoundFont and MIDI writers on seqlib, the SFZ files made from a song's SoundFont, the banks of a song's programs, the stages that the conversions of modules share, the events of a performance for an editor, and the Game Boy PSG's voices and samples. It links `agblib::agb` and `ntdlib::sequence_export_steps` |
 | `agblib::sequence_export_mp2k` | Conversion of MP2K's songs to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::mp2k` |
@@ -77,6 +79,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 | `agblib::sequence_export_frontline_mod` | Conversion of the songs of Frontline Studios' MOD player to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::frontline_mod` |
 | `agblib::sequence_export_frontline_xm` | Conversion of the songs of Frontline Studios' XM-like player to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::frontline_xm` |
 | `agblib::sequence_export_engine_software` | Conversion of the songs of Engine Software's driver to MIDI and SoundFont 2 files. It links `agblib::sequence_export_agb` and `agblib::engine_software` |
+| `agblib::sequence_export_gax` | Conversion of the songs of Shin'en's GAX Sound Engine to MIDI and SoundFont 2 files. A wave whose window moves converts to a sample for each pitch that starts a note. It links `agblib::sequence_export_agb` and `agblib::gax` |
 | `agblib::sequence_export_rd1` | Conversion of the songs of Nintendo R&D1's driver to MIDI and SoundFont 2 files, and the songs' performances for an editor. It links `agblib::sequence_export_agb` and `agblib::rd1` |
 | `agblib::sequence_export_alphadream` | Conversion of the songs of AlphaDream's driver to MIDI and SoundFont 2 files, on a model of the driver that plays a song frame by frame, and the record of a song's performance: its stretches, the command behind each note and the changes of its mix. It links `agblib::sequence_export_agb` and `agblib::alphadream` |
 
@@ -85,7 +88,7 @@ and a conversion (`agblib::sequence_export_<driver>`), where the driver has them
 
 ## Building
 
-agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 10.0 or later. ntdlib is a Git submodule at
+agblib requires CMake 3.20 or later, a C++20 compiler and ntdlib 10.6 or later. ntdlib is a Git submodule at
 `externals/ntdlib`. Clone with `git clone --recurse-submodules`, or run `git submodule update --init --recursive` in an
 existing clone. The ntdlib submodule contains xsflib as a submodule, and xsflib contains seqlib.
 
@@ -151,6 +154,9 @@ agblib's package finds ntdlib, and seqlib with `AGBLIB_SEQUENCE_EXPORT`. The con
 - [Pan Docs](https://gbdev.io/pandocs/), by Pan of Anthrox and the gbdev community
 - [NESdev Wiki](https://www.nesdev.org/wiki/Nesdev_Wiki), by its contributors
 - [pokeemerald](https://github.com/pret/pokeemerald), by pret (reference only, no code used)
+- [Shin'en GAX Sound Engine (GBA) Specification / Research Note](https://gist.github.com/loveemu/9b3063ffd9a76cb18e379324e43f3251),
+  by loveemu
+- [shinen-gax-python](https://github.com/beanieaxolotl/shinen-gax-python), by beanieaxolotl
 
 The credits for the code that agblib builds on are in the READMEs of its libraries.
 

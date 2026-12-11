@@ -60,7 +60,7 @@ using agblib::testing::agb_files::ReadMidi;
 using agblib::testing::agb_files::ReadSf2;
 using agblib::testing::agb_files::Sf2Records;
 using agblib::testing::agb_files::TempSettings;
-using agblib::testing::agb_tests::CheckFilesInMemory;
+using agblib::testing::agb_tests::CheckSongFiles;
 using namespace agblib::testing::logikstate_cart;
 using xsflib::testing::Near;
 
@@ -862,22 +862,9 @@ void TestSongFiles()
     TestModule module = EmptyModule();
     module.patterns[0][0] = {NoteCell(200, 1)};
     const Rom rom = RomWith(module);
-    const DriverInfo info = Detect(rom);
-    const ConvertSettings opt = TempSettings("logikstate_song_files");
-    ConvertSettings none = opt;
-    none.track_mask = 0;
 
-    const SongReport written = ConvertSong(rom, info, 0, opt, nullptr);
-    const SongFiles files = ConvertSongFiles(rom, info, 0, opt);
-    const SongReport inspected = InspectSong(rom, info, 0, opt);
-    const SongFiles silent = ConvertSongFiles(rom, info, 0, none);
-    const SongFiles missing = ConvertSongFiles(rom, info, 1, opt);
-
-    CheckFilesInMemory(written, files);
-    SEQLIB_REQUIRE(inspected.ok);
-    SEQLIB_CHECK(inspected.midi_path.empty() && inspected.seconds == written.seconds);
-    SEQLIB_CHECK(silent.report.ok && silent.report.silent && silent.midi.empty() && silent.sf2.empty());
-    SEQLIB_CHECK(!missing.report.ok && missing.midi.empty() && missing.sf2.empty());
+    CheckSongFiles<&ConvertSong, &ConvertSongFiles, &InspectSong>(rom, Detect(rom), 1,
+                                                                  TempSettings("logikstate_song_files"));
 }
 
 // A shared set numbers the instruments of every song together, and each sample is written to the SoundFont once.

@@ -3,6 +3,8 @@
 #include "agblib/sequence_export/logikstate/soundfont.h"
 
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "agblib/agb/rom.h"
 #include "agblib/logikstate/driver.h"
@@ -15,6 +17,7 @@ namespace agblib::sequence_export::logikstate
 using agblib::logikstate::kModulePeriods;
 using agblib::logikstate::kPeriodClock;
 using agblib::logikstate::kStoppedLength;
+using agblib::sequence_export::agb::PointsSample;
 namespace sf2 = seqlib::sf2;
 
 namespace
@@ -23,41 +26,27 @@ namespace
 // The rate of kRootPitch from ProTracker's period for it, for a module whose table has no period there.
 constexpr uint32_t kUsualRate = 8287;
 
-// Returns the SoundFont sample of `played`: its points, signed 8-bit, and its loop.
+// Returns the SoundFont sample of `played`: its points, signed 8-bit, and its loop (PointsSample()). A loop that ends
+// before the sample's end plays after the sample's points.
 sf2::Sample MakeSample(const Rom& rom, const PlayedSample& played, const char* name)
 {
-    sf2::Sample s;
-    s.name = name;
-    s.sample_rate = played.rate;
-    s.original_key = uint8_t(kRootKey);
+    std::vector<int16_t> data;
     const auto add = [&](uint32_t from, uint32_t count)
     {
         for (uint32_t i = 0; i < count; i++)
         {
-            s.data.push_back(int16_t(rom.S8(played.points + from + i) * 256));
+            data.push_back(int16_t(rom.S8(played.points + from + i) * 256));
         }
     };
 
     add(0, played.length);
-
-    if (played.loops)
+    const uint32_t loop_start = played.loops ? LoopOffset(played) : 0;
+    if (played.loops && loop_start == played.length)
     {
-        s.loop_start = LoopOffset(played);
-        if (s.loop_start == played.length)
-        {
-            add(played.loop_start, played.loop_length);
-        }
-
-        s.loop_end = uint32_t(s.data.size());
-        sf2::UnrollLoop(s, 0, 0, sf2::kMinLoop, sf2::kLoopPadding);
+        add(played.loop_start, played.loop_length);
     }
 
-    if (s.data.empty())
-    {
-        s.data.push_back(0);
-    }
-
-    return s;
+    return PointsSample(std::move(data), name, played.rate, kRootKey, played.loops, loop_start);
 }
 
 } // namespace

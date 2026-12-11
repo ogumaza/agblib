@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,6 +51,15 @@ struct SongReport
     double bpm = 0;
     std::string midi_path, sf2_path;
     std::vector<std::string> warnings;
+
+    // The song's name and its author, where the song's data contains them, in UTF-8. Empty for the drivers whose songs
+    // have no such text.
+    std::string title;
+    std::string author;
+
+    // What the MIDI file and the SoundFont play other than the game, as ntdlib's Performance::approximations lists it:
+    // each kind, with the count of notes that it reaches. Empty for the drivers that list none.
+    std::map<std::string, uint32_t> approximations;
 
     // With `linear_pans`, the highest level of each track of the MIDI file, by the track's place in the file, against
     // the full level of LevelLawOf() (ntdlib's ConversionOf::track_levels). A track above 1 is louder than one channel
